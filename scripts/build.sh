@@ -18,6 +18,7 @@ PKG="dist/tv-replay-$VERSION"
 rm -rf "$PKG"
 mkdir -p "$PKG"
 cp "$BUILD"/hyperion-webos "$BUILD"/lib*_backend.so tools/tvreplay-save.sh tools/replay-config.example.json "$PKG"/
+[ -f tools/ts2mp4.py ] && cp tools/ts2mp4.py "$PKG"/
 arm-linux-strip "$PKG"/hyperion-webos "$PKG"/*.so
 tar czf "$PKG.tar.gz" -C dist "tv-replay-$VERSION"
 sha256sum "$PKG.tar.gz"

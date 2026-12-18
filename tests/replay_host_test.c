@@ -37,7 +37,8 @@ int main(void)
     def.pipeline = "";
     assert(replay_build_pipeline(&def, built, sizeof(built)) == 0);
     assert(strstr(built, "rvenc target-bitrate=1000000"));
-    assert(strstr(built, "max-files=7"));
+    assert(strstr(built, "format=i420"));
+    assert(strstr(built, "memory:DMABuf"));
     printf("default pipeline: %s\n", built);
 
     replay_state_t* r = replay_start(&cfg);

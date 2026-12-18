@@ -17,6 +17,7 @@
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #define REPLAY_ENCODER_RETRY_US 2000000
@@ -51,6 +52,7 @@ struct _replay_state {
     uint8_t* ui_nv12;
     uint8_t* ui_alpha;
     uint8_t* out;
+    uint8_t* out_i420;
 
     bool running;
     pthread_t thread;
@@ -132,24 +134,30 @@ int replay_build_pipeline(const replay_config_t* c, char* out, size_t out_size)
         return (n < 0 || (size_t)n >= out_size) ? -1 : 0;
     }
 
-    int max_files = c->seconds / c->segment_seconds + 2;
     long long segment_ns = (long long)c->segment_seconds * 1000000000LL;
     int frame_size = c->width * c->height * 3 / 2;
 
+    // Verified on a B4 (webOS 10.3.2): rvscale must output DMABuf for rvenc,
+    // and NV12 piped straight into rvscale encodes as noise, so the replay
+    // thread writes I420 and videoconvert produces NV12. rvenc ignores
+    // keyframe requests (GOP is 20 frames), so segment length varies and the
+    // replay thread prunes old segments by age instead of max-files.
     int n = snprintf(out, out_size,
         "exec gst-launch-1.0 -q"
         " fdsrc fd=0 blocksize=%d"
-        " ! rawvideoparse format=nv12 width=%d height=%d framerate=%d/1"
-        " ! rvscale"
-        " ! video/x-raw,format=NV12,width=%d,height=%d"
+        " ! rawvideoparse format=i420 width=%d height=%d framerate=%d/1"
+        " ! queue max-size-buffers=3"
+        " ! videoconvert ! video/x-raw,format=NV12"
+        " ! rvscale ! video/x-raw(memory:DMABuf),format=NV12,width=%d,height=%d"
+        " ! queue max-size-buffers=3"
         " ! rvenc target-bitrate=%d %s"
         " ! h264parse config-interval=-1"
         " ! splitmuxsink muxer=mpegtsmux location=%s/seg%%06d.ts"
-        " max-size-time=%lld max-files=%d send-keyframe-requests=true",
+        " max-size-time=%lld",
         frame_size, c->width, c->height, c->fps,
         c->width, c->height,
         c->bitrate, c->encoder_opts ? c->encoder_opts : "",
-        c->dir, segment_ns, max_files);
+        c->dir, segment_ns);
     return (n < 0 || (size_t)n >= out_size) ? -1 : 0;
 }
 
@@ -165,6 +173,31 @@ static void clear_segments(const char* dir)
         size_t len = strlen(e->d_name);
         if (strncmp(e->d_name, "seg", 3) == 0 && len > 3 && strcmp(e->d_name + len - 3, ".ts") == 0) {
             snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+            unlink(path);
+        }
+    }
+    closedir(d);
+}
+
+// Delete segments last written more than max_age_s ago. Segment length
+// depends on the encoder's GOP, so the ring is bounded by age, not count.
+static void prune_segments(const char* dir, int max_age_s)
+{
+    DIR* d = opendir(dir);
+    if (d == NULL) {
+        return;
+    }
+    time_t limit = time(NULL) - max_age_s;
+    struct dirent* e;
+    struct stat st;
+    char path[512];
+    while ((e = readdir(d)) != NULL) {
+        size_t len = strlen(e->d_name);
+        if (strncmp(e->d_name, "seg", 3) != 0 || len <= 3 || strcmp(e->d_name + len - 3, ".ts") != 0) {
+            continue;
+        }
+        snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+        if (stat(path, &st) == 0 && st.st_mtime < limit) {
             unlink(path);
         }
     }
@@ -301,6 +334,7 @@ static void* replay_run(void* data)
     uint64_t clock_start = 0;
     uint64_t written = 0;
     uint64_t stats_start = getticks_us();
+    uint64_t last_prune = 0;
     uint64_t stat_composed = 0, stat_written = 0, stat_dups = 0, stat_compose_us = 0;
 
     while (this->running) {
@@ -359,6 +393,13 @@ static void* replay_run(void* data)
                 memcpy(this->out, this->ui_nv12, this->nv12_size);
             }
             have_out = have_video || have_ui;
+            if (have_out) {
+                NV12ToI420(this->out, w, this->out + this->y_size, w,
+                    this->out_i420, w,
+                    this->out_i420 + this->y_size, w / 2,
+                    this->out_i420 + this->y_size + this->y_size / 4, w / 2,
+                    w, h);
+            }
             stat_composed++;
             stat_compose_us += getticks_us() - t0;
         }
@@ -380,7 +421,7 @@ static void* replay_run(void* data)
             }
             int n = 0;
             while (written < due && n < REPLAY_MAX_CATCHUP_FRAMES) {
-                if (write_all(this->encoder_fd, this->out, this->nv12_size) != 0) {
+                if (write_all(this->encoder_fd, this->out_i420, this->nv12_size) != 0) {
                     WARN("replay: encoder pipe closed (%s), restarting", strerror(errno));
                     encoder_close(this);
                     this->encoder_restarts++;
@@ -397,6 +438,10 @@ static void* replay_run(void* data)
         }
 
         now = getticks_us();
+        if (now - last_prune >= 1000000) {
+            prune_segments(this->dir, this->cfg.seconds + 5);
+            last_prune = now;
+        }
         if (now - stats_start >= REPLAY_STATS_INTERVAL_US) {
             double secs = (now - stats_start) / 1e6;
             INFO("replay: composed %.1f fps (avg %llu us), encoded %.1f fps, repeats %llu, encoder restarts %d",
@@ -481,8 +526,9 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     this->ui_nv12 = xmalloc(this->nv12_size);
     this->ui_alpha = xmalloc(this->y_size);
     this->out = xmalloc(this->nv12_size);
+    this->out_i420 = xmalloc(this->nv12_size);
     if (!this->box_video || !this->work_video || !this->box_ui || !this->work_ui
-        || !this->ui_nv12 || !this->ui_alpha || !this->out) {
+        || !this->ui_nv12 || !this->ui_alpha || !this->out || !this->out_i420) {
         replay_stop(this);
         return NULL;
     }
@@ -534,5 +580,6 @@ void replay_stop(replay_state_t* this)
     free(this->ui_nv12);
     free(this->ui_alpha);
     free(this->out);
+    free(this->out_i420);
     free(this);
 }

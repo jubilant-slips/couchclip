@@ -32,7 +32,7 @@ Replay is off unless `"replay": true` is in PicCap's config
 (`/media/developer/apps/usr/palm/services/org.webosbrew.piccap.service/config.json`)
 or `--replay` is passed on the command line. Other keys, with defaults:
 `replay-width` 1280, `replay-height` 720, `replay-fps` 30, `replay-bitrate`
-4000000, `replay-seconds` 60, `replay-segment-seconds` 2, `replay-ui-interval`
+4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
 1 (refresh the UI layer every N frames), `replay-dir` `/tmp/tvreplay`,
 `replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
 `gst-launch` override).

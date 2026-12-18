@@ -12,12 +12,18 @@
 # after the press never ends up in the clip. Export joins segments and remuxes
 # MPEG-TS to MP4 without re-encoding.
 #
-# Environment: TVREPLAY_DIR (default /tmp/tvreplay), TVREPLAY_SEGMENT_SECONDS
-# (default 2), TVREPLAY_CLIPS (default $TVREPLAY_DIR/clips).
+# Segments are picked by age (their last-write time), because their length
+# follows the encoder's GOP rather than a fixed duration.
+#
+# Remux: uses ts2mp4.py next to this script when present (the TV's tsdemux does
+# not link to mp4mux), otherwise gst-launch.
+#
+# Environment: TVREPLAY_DIR (default /tmp/tvreplay), TVREPLAY_CLIPS (default
+# $TVREPLAY_DIR/clips).
 set -eu
 
 DIR="${TVREPLAY_DIR:-/tmp/tvreplay}"
-SEG="${TVREPLAY_SEGMENT_SECONDS:-2}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 CLIPS="${TVREPLAY_CLIPS:-$DIR/clips}"
 
 die() { echo "$*" >&2; exit 1; }
@@ -37,6 +43,7 @@ freeze() {
     done
     # Size of the segment being written at the moment of the press.
     wc -c < "$newest" | tr -d ' ' > "$snap/.cut"
+    date +%s > "$snap/.time"
     basename "$newest" > "$snap/.newest"
     echo "$id"
 }
@@ -48,10 +55,18 @@ export_clip() {
     [ -d "$snap" ] || die "no such snapshot: $id"
     mkdir -p "$CLIPS"
 
-    count=$(( (secs + SEG - 1) / SEG + 1 ))
-    files=$(ls -1 "$snap"/seg*.ts | tail -n "$count")
     newest="$snap/$(cat "$snap/.newest")"
     cut=$(cat "$snap/.cut")
+    start=$(( $(cat "$snap/.time") - secs ))
+
+    # Every closed segment that ended inside the window, then the one that was
+    # being written at the freeze (cut to its size at that moment).
+    files=""
+    for f in $(ls -1 "$snap"/seg*.ts); do
+        [ "$f" = "$newest" ] && continue
+        [ "$(stat -c %Y "$f")" -ge "$start" ] && files="$files $f"
+    done
+    files="$files $newest"
 
     joined="$snap/joined.ts"
     : > "$joined"
@@ -64,8 +79,13 @@ export_clip() {
     done
 
     clip="$CLIPS/replay-${id#snap-}-${secs}s.mp4"
-    if ! gst-launch-1.0 -q filesrc location="$joined" ! tsdemux ! h264parse \
-            ! mp4mux faststart=true ! filesink location="$clip" > "$snap/remux.log" 2>&1; then
+    if [ -f "$HERE/ts2mp4.py" ]; then
+        remux() { python3 "$HERE/ts2mp4.py" "$joined" "$clip"; }
+    else
+        remux() { gst-launch-1.0 -q filesrc location="$joined" ! tsdemux ! h264parse \
+            ! mp4mux faststart=true ! filesink location="$clip"; }
+    fi
+    if ! remux > "$snap/remux.log" 2>&1; then
         cp "$snap/remux.log" "$CLIPS/.last-remux-error.log" 2>/dev/null || true
         die "remux failed, see $CLIPS/.last-remux-error.log"
     fi
