@@ -2,10 +2,12 @@ add_library(unicapture STATIC
         unicapture.c
         converter.c
         replay.c
+        audio.c
 )
 set(UNICAPTURE_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR} "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 target_include_directories(unicapture PUBLIC ${UNICAPTURE_INCLUDE_DIRS})
-target_link_libraries(unicapture PUBLIC yuv)
+target_include_directories(unicapture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/ffmpeg-5.0)
+target_link_libraries(unicapture PUBLIC yuv asound dl)
 
 # "Unified" v2 Backends
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

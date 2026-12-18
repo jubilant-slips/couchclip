@@ -207,6 +207,9 @@ int service_start(service_t* service)
             .dir = s->replay_dir,
             .encoder_opts = s->replay_encoder_opts,
             .pipeline = s->replay_pipeline,
+            .audio = s->replay_audio,
+            .audio_devices = s->replay_audio_devices,
+            .audio_bitrate = s->replay_audio_bitrate,
         };
         // Replay failing must never take the ambient lights down with it.
         if ((service->replay = replay_start(&rc)) == NULL) {

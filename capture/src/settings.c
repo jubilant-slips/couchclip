@@ -38,6 +38,9 @@ void settings_init(settings_t* settings)
     settings->replay_dir = strdup("/tmp/tvreplay");
     settings->replay_encoder_opts = strdup("");
     settings->replay_pipeline = strdup("");
+    settings->replay_audio = true;
+    settings->replay_audio_devices = strdup("hw:0,10|hw:0,12");
+    settings->replay_audio_bitrate = 128000;
 }
 
 static void load_string(jvalue_ref source, const char* key, char** target)
@@ -126,6 +129,11 @@ int settings_load_json(settings_t* settings, jvalue_ref source)
     load_string(source, "replay-dir", &settings->replay_dir);
     load_string(source, "replay-encoder-opts", &settings->replay_encoder_opts);
     load_string(source, "replay-pipeline", &settings->replay_pipeline);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-audio"))) && jis_boolean(value))
+        jboolean_get(value, &settings->replay_audio);
+    load_string(source, "replay-audio-devices", &settings->replay_audio_devices);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-audio-bitrate"))) && jis_number(value))
+        jnumber_get_i32(value, &settings->replay_audio_bitrate);
 
     return 0;
 }
@@ -165,6 +173,9 @@ int settings_save_json(settings_t* settings, jvalue_ref target)
     jobject_set(target, j_cstr_to_buffer("replay-dir"), jstring_create(settings->replay_dir));
     jobject_set(target, j_cstr_to_buffer("replay-encoder-opts"), jstring_create(settings->replay_encoder_opts));
     jobject_set(target, j_cstr_to_buffer("replay-pipeline"), jstring_create(settings->replay_pipeline));
+    jobject_set(target, j_cstr_to_buffer("replay-audio"), jboolean_create(settings->replay_audio));
+    jobject_set(target, j_cstr_to_buffer("replay-audio-devices"), jstring_create(settings->replay_audio_devices));
+    jobject_set(target, j_cstr_to_buffer("replay-audio-bitrate"), jnumber_create_i32(settings->replay_audio_bitrate));
 
     return 0;
 }

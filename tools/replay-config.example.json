@@ -9,5 +9,8 @@
   "replay-ui-interval": 3,
   "replay-dir": "/tmp/tvreplay",
   "replay-encoder-opts": "",
-  "replay-pipeline": ""
+  "replay-pipeline": "",
+  "replay-audio": true,
+  "replay-audio-devices": "hw:0,10|hw:0,12",
+  "replay-audio-bitrate": 128000
 }

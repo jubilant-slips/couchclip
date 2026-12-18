@@ -29,6 +29,9 @@ typedef struct _replay_config {
     const char* dir; // segment directory, e.g. /tmp/tvreplay
     const char* encoder_opts; // extra rvenc properties, may be empty
     const char* pipeline; // full gst-launch pipeline override, may be empty
+    bool audio; // capture the TV's sound and mux AAC into the segments
+    const char* audio_devices; // ALSA devices to try, '|'-separated; empty = default
+    int audio_bitrate; // AAC bits per second
 } replay_config_t;
 
 typedef struct _replay_state replay_state_t;
@@ -45,7 +48,8 @@ void replay_stop(replay_state_t* replay);
 void replay_offer(replay_state_t* replay, const frame_info_t* video, const frame_info_t* ui);
 
 // Builds the default gst-launch command line into out. Exposed for tests.
-int replay_build_pipeline(const replay_config_t* config, char* out, size_t out_size);
+// When with_audio is set, the pipeline also reads ADTS AAC from fd 3.
+int replay_build_pipeline(const replay_config_t* config, bool with_audio, char* out, size_t out_size);
 #ifdef __cplusplus
 }
 #endif

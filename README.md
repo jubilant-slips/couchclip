@@ -24,7 +24,9 @@ without re-encoding.
 | `capture/` | hyperion-webos fork; replay code in `unicapture/replay.c` |
 | `tools/tvreplay-save.sh` | Save the last N seconds as MP4 |
 | `tools/replay-config.example.json` | Replay keys to merge into PicCap's `config.json` |
-| `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
+| `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts (with `tests/audio_stub.c`) |
+| `capture/unicapture/audio.c` | TV sound capture (ALSA `hw:0,10`) and AAC encoding via the TV's own libavcodec |
+| `tools/ts2mp4.py` | Remux joined segments (H.264 + AAC) to MP4 on the TV |
 
 ## Configuration
 
@@ -35,7 +37,14 @@ or `--replay` is passed on the command line. Other keys, with defaults:
 4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
 3 (refresh the UI layer every N frames), `replay-dir` `/tmp/tvreplay`,
 `replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
-`gst-launch` override).
+`gst-launch` override; with audio, ADTS AAC arrives on fd 3), `replay-audio`
+true, `replay-audio-devices` `hw:0,10|hw:0,12`, `replay-audio-bitrate` 128000.
+
+Audio: the TV's output mix is read from the ALSA loopback `hw:0,10` and
+encoded to AAC in-process with the TV's `libavcodec.so.59` (dlopen'd; headers
+in `capture/third_party/ffmpeg-5.0`). The audio sample count is the replay
+clock, so video is paced against it and the two cannot drift. If no device or
+encoder is available, replay runs video-only.
 
 The `rvenc` encoder on the B4 is limited to 1280x720 at 30 fps.
 

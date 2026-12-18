@@ -35,13 +35,17 @@ int main(void)
     char built[2048];
     replay_config_t def = cfg;
     def.pipeline = "";
-    assert(replay_build_pipeline(&def, built, sizeof(built)) == 0);
+    assert(replay_build_pipeline(&def, false, built, sizeof(built)) == 0);
     assert(strstr(built, "rvenc target-bitrate=1000000"));
     assert(strstr(built, "format=i420"));
     assert(strstr(built, "memory:DMABuf"));
     printf("default pipeline: %s\n", built);
     // The pipeline runs through /bin/sh: it must parse (caps with parentheses need quoting).
     char check[2300];
+    snprintf(check, sizeof(check), "sh -n -c \"%s\"", built);
+    assert(system(check) == 0);
+    assert(replay_build_pipeline(&def, true, built, sizeof(built)) == 0);
+    assert(strstr(built, "fdsrc fd=3") && strstr(built, "mux.audio_%u"));
     snprintf(check, sizeof(check), "sh -n -c \"%s\"", built);
     assert(system(check) == 0);
 
