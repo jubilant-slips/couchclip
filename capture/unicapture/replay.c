@@ -504,8 +504,18 @@ static void* replay_run(void* data)
         }
 
         // Sleep until the next output tick or a new offer, whichever is first.
-        uint64_t next_tick = clock_start ? clock_start + written * period_us : now + period_us;
-        uint64_t wait_us = next_tick > now ? next_tick - now : 0;
+        uint64_t wait_us;
+        if (this->audio) {
+            // The audio clock advances in ~21 ms AAC frames; poll it at a
+            // quarter of the frame period and never spin.
+            wait_us = period_us / 4;
+        } else {
+            uint64_t next_tick = clock_start ? clock_start + written * period_us : now + period_us;
+            wait_us = next_tick > now ? next_tick - now : 0;
+        }
+        if (wait_us < 1000) {
+            wait_us = 1000;
+        }
         if (wait_us > 0) {
             struct timespec ts;
             clock_gettime(CLOCK_REALTIME, &ts);

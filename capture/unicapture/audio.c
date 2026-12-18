@@ -142,6 +142,14 @@ static int open_device(audio_state_t* this, const char* name)
         this->pcm = NULL;
         return -1;
     }
+    // snd_pcm_wait() does not start a capture stream; without this the PCM
+    // stays PREPARED and delivers nothing (seen on a B4, hw:0,10).
+    if ((err = snd_pcm_start(this->pcm)) < 0) {
+        WARN("audio: cannot start %s: %s", name, snd_strerror(err));
+        snd_pcm_close(this->pcm);
+        this->pcm = NULL;
+        return -1;
+    }
     snprintf(this->device, sizeof(this->device), "%s", name);
     return 0;
 }
@@ -214,22 +222,37 @@ static void* audio_run(void* data)
                 WARN("audio: %s failed: %s", this->device, snd_strerror(err));
                 usleep(100000);
             }
+            // recover() only prepares the stream; capture must be restarted.
+            if (snd_pcm_state(this->pcm) != SND_PCM_STATE_RUNNING) {
+                snd_pcm_start(this->pcm);
+            }
             continue;
         }
 
         uint64_t now = getticks_us();
         if (got == 0) {
-            // No data from the device: keep the replay clock moving with
-            // silence so video pacing never stalls.
+            // No data from the device: keep the replay clock moving in real
+            // time with silence so video pacing never stalls.
+            const uint64_t frame_us = 1000000ULL * (uint64_t)this->frame_size / AUDIO_RATE;
             silence_debt_us += now - last_data;
             last_data = now;
-            uint64_t frame_us = 1000000ULL * (uint64_t)this->frame_size / AUDIO_RATE;
-            if (silence_debt_us < frame_us) {
-                continue;
+            if (snd_pcm_state(this->pcm) == SND_PCM_STATE_PREPARED) {
+                snd_pcm_start(this->pcm);
             }
-            silence_debt_us -= frame_us;
             memset(pcm, 0, (size_t)this->frame_size * AUDIO_CHANNELS * sizeof(int16_t));
-            filled = this->frame_size;
+            while (silence_debt_us >= frame_us && this->running) {
+                silence_debt_us -= frame_us;
+                if (this->av.frame_make_writable(this->frame) < 0) {
+                    break;
+                }
+                memset(this->frame->data[0], 0, (size_t)this->frame_size * sizeof(float));
+                memset(this->frame->data[1], 0, (size_t)this->frame_size * sizeof(float));
+                this->frame->pts = pts;
+                pts += this->frame_size;
+                encode(this, this->frame);
+            }
+            filled = 0;
+            continue;
         } else {
             last_data = now;
             silence_debt_us = 0;

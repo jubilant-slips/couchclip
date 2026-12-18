@@ -7,7 +7,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
+
+extern int audio_stub_rate;
 
 static long file_size(const char* p)
 {
@@ -89,6 +92,30 @@ int main(void)
         usleep(33333);
     }
     replay_stop(r);
+    // Audio-clock pacing: a correct 48 kHz clock gives ~30 fps; a clock at a
+    // fifth of real time must slow video down without spinning the CPU.
+    cfg.pipeline = pipeline;
+    cfg.audio = true;
+    for (int pass = 0; pass < 2; pass++) {
+        audio_stub_rate = pass == 0 ? 48000 : 9600;
+        r = replay_start(&cfg);
+        assert(r);
+        clock_t c0 = clock();
+        for (int i = 0; i < 60; i++) {
+            replay_offer(r, &video, &ui);
+            usleep(33333);
+        }
+        replay_stop(r);
+        double cpu = (double)(clock() - c0) / CLOCKS_PER_SEC;
+        long f = file_size(out) / (long)frame;
+        printf("audio clock %d Hz: %ld frames in 2 s, cpu %.2f s\n", audio_stub_rate, f, cpu);
+        if (pass == 0) {
+            assert(f >= 55 && f <= 65);
+        } else {
+            assert(f >= 9 && f <= 15);
+        }
+        assert(cpu < 1.0);
+    }
     printf("OK\n");
     free(nv12); free(argb); free(vbuf);
     return 0;
