@@ -1,0 +1,505 @@
+#define _GNU_SOURCE
+#include "replay.h"
+#include "log.h"
+#include "utils.h"
+
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <libyuv.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#define REPLAY_ENCODER_RETRY_US 2000000
+#define REPLAY_STATS_INTERVAL_US 10000000
+#define REPLAY_MAX_CATCHUP_FRAMES 5
+
+struct _replay_state {
+    replay_config_t cfg;
+    char dir[256];
+    char encoder_opts[256];
+    char pipeline[2048];
+
+    int width;
+    int height;
+    size_t y_size;
+    size_t nv12_size;
+    size_t argb_size;
+
+    // Mailbox, written by the capture thread under lock.
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    uint8_t* box_video; // NV12, tight
+    uint8_t* box_ui; // ARGB, tight
+    bool box_has_video;
+    bool box_ui_new;
+    uint64_t box_seq;
+    uint64_t offer_count;
+
+    // Owned by the replay thread.
+    uint8_t* work_video;
+    uint8_t* work_ui;
+    uint8_t* ui_nv12;
+    uint8_t* ui_alpha;
+    uint8_t* out;
+
+    bool running;
+    pthread_t thread;
+
+    int encoder_fd;
+    pid_t encoder_pid;
+    uint64_t encoder_next_try;
+    int encoder_restarts;
+};
+
+static void copy_or_scale_nv12(const frame_info_t* src, uint8_t* dst, int w, int h)
+{
+    uint8_t* dst_y = dst;
+    uint8_t* dst_uv = dst + (size_t)w * h;
+
+    if (src->width == w && src->height == h) {
+        CopyPlane(src->planes[0].buffer, src->planes[0].stride, dst_y, w, w, h);
+        CopyPlane(src->planes[1].buffer, src->planes[1].stride, dst_uv, w, w, h / 2);
+    } else {
+        NV12Scale(src->planes[0].buffer, src->planes[0].stride,
+            src->planes[1].buffer, src->planes[1].stride,
+            src->width, src->height,
+            dst_y, w, dst_uv, w, w, h, kFilterBilinear);
+    }
+}
+
+static void copy_or_scale_argb(const frame_info_t* src, uint8_t* dst, int w, int h)
+{
+    if (src->width == w && src->height == h) {
+        ARGBCopy(src->planes[0].buffer, src->planes[0].stride, dst, w * 4, w, h);
+    } else {
+        ARGBScale(src->planes[0].buffer, src->planes[0].stride, src->width, src->height,
+            dst, w * 4, w, h, kFilterBilinear);
+    }
+}
+
+void replay_offer(replay_state_t* this, const frame_info_t* video, const frame_info_t* ui)
+{
+    if (this == NULL) {
+        return;
+    }
+
+    bool want_ui = ui != NULL && ui->pixel_format == PIXFMT_ARGB
+        && (this->offer_count % (uint64_t)this->cfg.ui_interval) == 0;
+    bool have_video = video != NULL && video->pixel_format != PIXFMT_INVALID;
+
+    this->offer_count++;
+
+    if (!want_ui && !have_video) {
+        return;
+    }
+
+    pthread_mutex_lock(&this->lock);
+    if (have_video) {
+        if (video->pixel_format == PIXFMT_YUV420_SEMI_PLANAR) {
+            copy_or_scale_nv12(video, this->box_video, this->width, this->height);
+            this->box_has_video = true;
+        } else if (video->pixel_format == PIXFMT_ARGB) {
+            // Rare: backends that hand out ARGB video. Convert via the UI scratch buffer.
+            copy_or_scale_argb(video, this->box_ui, this->width, this->height);
+            ARGBToNV12(this->box_ui, this->width * 4, this->box_video, this->width,
+                this->box_video + this->y_size, this->width, this->width, this->height);
+            this->box_has_video = true;
+        }
+    }
+    if (want_ui) {
+        copy_or_scale_argb(ui, this->box_ui, this->width, this->height);
+        this->box_ui_new = true;
+    }
+    this->box_seq++;
+    pthread_cond_signal(&this->cond);
+    pthread_mutex_unlock(&this->lock);
+}
+
+int replay_build_pipeline(const replay_config_t* c, char* out, size_t out_size)
+{
+    if (c->pipeline != NULL && c->pipeline[0] != '\0') {
+        int n = snprintf(out, out_size, "%s", c->pipeline);
+        return (n < 0 || (size_t)n >= out_size) ? -1 : 0;
+    }
+
+    int max_files = c->seconds / c->segment_seconds + 2;
+    long long segment_ns = (long long)c->segment_seconds * 1000000000LL;
+    int frame_size = c->width * c->height * 3 / 2;
+
+    int n = snprintf(out, out_size,
+        "exec gst-launch-1.0 -q"
+        " fdsrc fd=0 blocksize=%d"
+        " ! rawvideoparse format=nv12 width=%d height=%d framerate=%d/1"
+        " ! rvscale"
+        " ! video/x-raw,format=NV12,width=%d,height=%d"
+        " ! rvenc target-bitrate=%d %s"
+        " ! h264parse config-interval=-1"
+        " ! splitmuxsink muxer=mpegtsmux location=%s/seg%%06d.ts"
+        " max-size-time=%lld max-files=%d send-keyframe-requests=true",
+        frame_size, c->width, c->height, c->fps,
+        c->width, c->height,
+        c->bitrate, c->encoder_opts ? c->encoder_opts : "",
+        c->dir, segment_ns, max_files);
+    return (n < 0 || (size_t)n >= out_size) ? -1 : 0;
+}
+
+static void clear_segments(const char* dir)
+{
+    DIR* d = opendir(dir);
+    if (d == NULL) {
+        return;
+    }
+    struct dirent* e;
+    char path[512];
+    while ((e = readdir(d)) != NULL) {
+        size_t len = strlen(e->d_name);
+        if (strncmp(e->d_name, "seg", 3) == 0 && len > 3 && strcmp(e->d_name + len - 3, ".ts") == 0) {
+            snprintf(path, sizeof(path), "%s/%s", dir, e->d_name);
+            unlink(path);
+        }
+    }
+    closedir(d);
+}
+
+static void encoder_close(replay_state_t* this)
+{
+    if (this->encoder_fd >= 0) {
+        close(this->encoder_fd);
+        this->encoder_fd = -1;
+    }
+    if (this->encoder_pid > 0) {
+        // Closing stdin sends EOS through the pipeline; give it a moment to
+        // finalize the current segment before forcing it down.
+        for (int i = 0; i < 20; i++) {
+            if (waitpid(this->encoder_pid, NULL, WNOHANG) == this->encoder_pid) {
+                this->encoder_pid = -1;
+                return;
+            }
+            usleep(100000);
+        }
+        kill(this->encoder_pid, SIGTERM);
+        waitpid(this->encoder_pid, NULL, 0);
+        this->encoder_pid = -1;
+    }
+}
+
+static int encoder_open(replay_state_t* this)
+{
+    int fds[2];
+    if (pipe(fds) != 0) {
+        ERR("replay: pipe failed: %s", strerror(errno));
+        return -1;
+    }
+
+    char log_path[512];
+    snprintf(log_path, sizeof(log_path), "%s/encoder.log", this->dir);
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        ERR("replay: fork failed: %s", strerror(errno));
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
+    }
+
+    if (pid == 0) {
+        dup2(fds[0], STDIN_FILENO);
+        int log_fd = open(log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        if (log_fd >= 0) {
+            dup2(log_fd, STDOUT_FILENO);
+            dup2(log_fd, STDERR_FILENO);
+        }
+        // Close everything else we inherited (capture device fds, sockets).
+        for (int fd = 3; fd < 1024; fd++) {
+            close(fd);
+        }
+        signal(SIGPIPE, SIG_DFL);
+        execl("/bin/sh", "sh", "-c", this->pipeline, (char*)NULL);
+        _exit(127);
+    }
+
+    close(fds[0]);
+    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
+    this->encoder_fd = fds[1];
+    this->encoder_pid = pid;
+    INFO("replay: encoder started (pid %d)", (int)pid);
+    return 0;
+}
+
+static int write_all(int fd, const uint8_t* buf, size_t len)
+{
+    while (len > 0) {
+        ssize_t n = write(fd, buf, len);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return -1;
+        }
+        buf += n;
+        len -= (size_t)n;
+    }
+    return 0;
+}
+
+static void* replay_run(void* data)
+{
+    replay_state_t* this = (replay_state_t*)data;
+
+    // Lower priority than the capture/ambient thread: replay may drop frames,
+    // the lights may not.
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 5);
+
+    const uint64_t period_us = 1000000ULL / (uint64_t)this->cfg.fps;
+    const int w = this->width;
+    const int h = this->height;
+
+    uint64_t last_seq = 0;
+    bool have_video = false;
+    bool have_ui = false;
+    bool ui_dirty = false;
+    bool have_out = false;
+
+    uint64_t clock_start = 0;
+    uint64_t written = 0;
+    uint64_t stats_start = getticks_us();
+    uint64_t stat_composed = 0, stat_written = 0, stat_dups = 0, stat_compose_us = 0;
+
+    while (this->running) {
+        uint64_t now = getticks_us();
+
+        if (this->encoder_fd < 0 && now >= this->encoder_next_try) {
+            if (encoder_open(this) != 0) {
+                this->encoder_next_try = now + REPLAY_ENCODER_RETRY_US;
+            }
+            clock_start = 0;
+        }
+
+        // Pick up the newest offered frames.
+        bool new_video = false;
+        pthread_mutex_lock(&this->lock);
+        if (this->box_seq != last_seq) {
+            last_seq = this->box_seq;
+            if (this->box_has_video) {
+                uint8_t* t = this->work_video;
+                this->work_video = this->box_video;
+                this->box_video = t;
+                this->box_has_video = false;
+                have_video = true;
+                new_video = true;
+            }
+            if (this->box_ui_new) {
+                uint8_t* t = this->work_ui;
+                this->work_ui = this->box_ui;
+                this->box_ui = t;
+                this->box_ui_new = false;
+                ui_dirty = true;
+            }
+        }
+        pthread_mutex_unlock(&this->lock);
+
+        if (new_video || ui_dirty) {
+            uint64_t t0 = getticks_us();
+            if (ui_dirty) {
+                ARGBToNV12(this->work_ui, w * 4, this->ui_nv12, w, this->ui_nv12 + this->y_size, w, w, h);
+                ARGBExtractAlpha(this->work_ui, w * 4, this->ui_alpha, w, w, h);
+                ui_dirty = false;
+                have_ui = true;
+            }
+            if (have_video && have_ui) {
+                BlendPlane(this->ui_nv12, w, this->work_video, w, this->ui_alpha, w, this->out, w, w, h);
+                BlendPlane(this->ui_nv12 + this->y_size, w, this->work_video + this->y_size, w,
+                    this->ui_alpha, w * 2, this->out + this->y_size, w, w, h / 2);
+            } else if (have_video) {
+                memcpy(this->out, this->work_video, this->nv12_size);
+            } else if (have_ui) {
+                memcpy(this->out, this->ui_nv12, this->nv12_size);
+            }
+            have_out = have_video || have_ui;
+            stat_composed++;
+            stat_compose_us += getticks_us() - t0;
+        }
+
+        // Emit at a constant frame rate, repeating the last picture when the
+        // capture side is slower, so clip timing matches real time.
+        if (have_out && this->encoder_fd >= 0) {
+            now = getticks_us();
+            if (clock_start == 0) {
+                clock_start = now;
+                written = 0;
+            }
+            uint64_t due = (now - clock_start) / period_us + 1;
+            if (due > written + (uint64_t)this->cfg.fps * 2) {
+                // Long stall (encoder restart, suspend): resync instead of bursting.
+                clock_start = now;
+                written = 0;
+                due = 1;
+            }
+            int n = 0;
+            while (written < due && n < REPLAY_MAX_CATCHUP_FRAMES) {
+                if (write_all(this->encoder_fd, this->out, this->nv12_size) != 0) {
+                    WARN("replay: encoder pipe closed (%s), restarting", strerror(errno));
+                    encoder_close(this);
+                    this->encoder_restarts++;
+                    this->encoder_next_try = getticks_us() + REPLAY_ENCODER_RETRY_US;
+                    break;
+                }
+                if (n > 0) {
+                    stat_dups++;
+                }
+                written++;
+                stat_written++;
+                n++;
+            }
+        }
+
+        now = getticks_us();
+        if (now - stats_start >= REPLAY_STATS_INTERVAL_US) {
+            double secs = (now - stats_start) / 1e6;
+            INFO("replay: composed %.1f fps (avg %llu us), encoded %.1f fps, repeats %llu, encoder restarts %d",
+                stat_composed / secs,
+                (unsigned long long)(stat_composed ? stat_compose_us / stat_composed : 0),
+                stat_written / secs, (unsigned long long)stat_dups, this->encoder_restarts);
+            stats_start = now;
+            stat_composed = stat_written = stat_dups = stat_compose_us = 0;
+        }
+
+        // Sleep until the next output tick or a new offer, whichever is first.
+        uint64_t next_tick = clock_start ? clock_start + written * period_us : now + period_us;
+        uint64_t wait_us = next_tick > now ? next_tick - now : 0;
+        if (wait_us > 0) {
+            struct timespec ts;
+            clock_gettime(CLOCK_REALTIME, &ts);
+            uint64_t ns = (uint64_t)ts.tv_nsec + wait_us * 1000ULL;
+            ts.tv_sec += (time_t)(ns / 1000000000ULL);
+            ts.tv_nsec = (long)(ns % 1000000000ULL);
+            pthread_mutex_lock(&this->lock);
+            if (this->box_seq == last_seq && this->running) {
+                pthread_cond_timedwait(&this->cond, &this->lock, &ts);
+            }
+            pthread_mutex_unlock(&this->lock);
+        }
+    }
+
+    encoder_close(this);
+    return NULL;
+}
+
+static void* xmalloc(size_t n)
+{
+    void* p = calloc(1, n);
+    if (p == NULL) {
+        ERR("replay: out of memory (%zu bytes)", n);
+    }
+    return p;
+}
+
+replay_state_t* replay_start(const replay_config_t* cfg)
+{
+    if (cfg->width <= 0 || cfg->height <= 0 || (cfg->width % 2) || (cfg->height % 2)
+        || cfg->fps <= 0 || cfg->seconds <= 0 || cfg->segment_seconds <= 0 || cfg->dir == NULL) {
+        ERR("replay: invalid configuration");
+        return NULL;
+    }
+
+    replay_state_t* this = xmalloc(sizeof(replay_state_t));
+    if (this == NULL) {
+        return NULL;
+    }
+
+    this->cfg = *cfg;
+    if (this->cfg.ui_interval < 1) {
+        this->cfg.ui_interval = 1;
+    }
+    snprintf(this->dir, sizeof(this->dir), "%s", cfg->dir);
+    snprintf(this->encoder_opts, sizeof(this->encoder_opts), "%s", cfg->encoder_opts ? cfg->encoder_opts : "");
+    this->cfg.dir = this->dir;
+    this->cfg.encoder_opts = this->encoder_opts;
+    this->cfg.pipeline = NULL;
+
+    replay_config_t build = this->cfg;
+    build.pipeline = cfg->pipeline;
+    if (replay_build_pipeline(&build, this->pipeline, sizeof(this->pipeline)) != 0) {
+        ERR("replay: pipeline too long");
+        free(this);
+        return NULL;
+    }
+
+    this->width = cfg->width;
+    this->height = cfg->height;
+    this->y_size = (size_t)cfg->width * cfg->height;
+    this->nv12_size = this->y_size * 3 / 2;
+    this->argb_size = this->y_size * 4;
+
+    this->box_video = xmalloc(this->nv12_size);
+    this->work_video = xmalloc(this->nv12_size);
+    this->box_ui = xmalloc(this->argb_size);
+    this->work_ui = xmalloc(this->argb_size);
+    this->ui_nv12 = xmalloc(this->nv12_size);
+    this->ui_alpha = xmalloc(this->y_size);
+    this->out = xmalloc(this->nv12_size);
+    if (!this->box_video || !this->work_video || !this->box_ui || !this->work_ui
+        || !this->ui_nv12 || !this->ui_alpha || !this->out) {
+        replay_stop(this);
+        return NULL;
+    }
+
+    mkdir(this->dir, 0755);
+    clear_segments(this->dir);
+
+    // A dead encoder must surface as EPIPE on write, not kill the service.
+    signal(SIGPIPE, SIG_IGN);
+
+    pthread_mutex_init(&this->lock, NULL);
+    pthread_cond_init(&this->cond, NULL);
+    this->encoder_fd = -1;
+    this->encoder_pid = -1;
+    this->running = true;
+
+    INFO("replay: %dx%d@%d, %d bps, %d s in %s, UI every %d frame(s)",
+        cfg->width, cfg->height, cfg->fps, cfg->bitrate, cfg->seconds, this->dir, this->cfg.ui_interval);
+    DBG("replay: pipeline: %s", this->pipeline);
+
+    if (pthread_create(&this->thread, NULL, replay_run, this) != 0) {
+        ERR("replay: thread start failed");
+        this->running = false;
+        replay_stop(this);
+        return NULL;
+    }
+
+    return this;
+}
+
+void replay_stop(replay_state_t* this)
+{
+    if (this == NULL) {
+        return;
+    }
+    if (this->running) {
+        pthread_mutex_lock(&this->lock);
+        this->running = false;
+        pthread_cond_signal(&this->cond);
+        pthread_mutex_unlock(&this->lock);
+        pthread_join(this->thread, NULL);
+        pthread_mutex_destroy(&this->lock);
+        pthread_cond_destroy(&this->cond);
+    }
+    free(this->box_video);
+    free(this->work_video);
+    free(this->box_ui);
+    free(this->work_ui);
+    free(this->ui_nv12);
+    free(this->ui_alpha);
+    free(this->out);
+    free(this);
+}

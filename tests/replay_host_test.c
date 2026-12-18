@@ -1,0 +1,86 @@
+// Host test for the replay thread: offers frames slower than the output rate
+// and checks the encoder pipe receives a constant 30 fps stream of whole
+// frames, and that a dying encoder is restarted without blocking offers.
+#include "replay.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+static long file_size(const char* p)
+{
+    struct stat st;
+    return stat(p, &st) == 0 ? (long)st.st_size : -1;
+}
+
+int main(void)
+{
+    const int w = 320, h = 180;
+    const size_t frame = (size_t)w * h * 3 / 2;
+    char dir[] = "/tmp/replay-test-XXXXXX";
+    assert(mkdtemp(dir));
+
+    char pipeline[512];
+    snprintf(pipeline, sizeof(pipeline), "exec cat > %s/out.nv12", dir);
+
+    replay_config_t cfg = {
+        .width = w, .height = h, .fps = 30, .bitrate = 1000000,
+        .seconds = 10, .segment_seconds = 2, .ui_interval = 3,
+        .dir = dir, .encoder_opts = "", .pipeline = pipeline,
+    };
+
+    // Default pipeline builds and mentions the key elements.
+    char built[2048];
+    replay_config_t def = cfg;
+    def.pipeline = "";
+    assert(replay_build_pipeline(&def, built, sizeof(built)) == 0);
+    assert(strstr(built, "rvenc target-bitrate=1000000"));
+    assert(strstr(built, "max-files=7"));
+    printf("default pipeline: %s\n", built);
+
+    replay_state_t* r = replay_start(&cfg);
+    assert(r);
+
+    uint8_t* nv12 = calloc(1, frame);
+    uint8_t* argb = calloc(1, (size_t)w * h * 4);
+    // Video at a different size to exercise scaling.
+    const int vw = 640, vh = 360;
+    uint8_t* vbuf = calloc(1, (size_t)vw * vh * 3 / 2);
+    frame_info_t video = { .pixel_format = PIXFMT_YUV420_SEMI_PLANAR, .width = vw, .height = vh };
+    video.planes[0].buffer = vbuf; video.planes[0].stride = vw;
+    video.planes[1].buffer = vbuf + vw * vh; video.planes[1].stride = vw;
+    frame_info_t ui = { .pixel_format = PIXFMT_ARGB, .width = w, .height = h };
+    ui.planes[0].buffer = argb; ui.planes[0].stride = w * 4;
+
+    // Offer at ~15 fps for 3 s: output must still be ~30 fps.
+    for (int i = 0; i < 45; i++) {
+        memset(vbuf, i, (size_t)vw * vh);
+        replay_offer(r, &video, &ui);
+        usleep(66667);
+    }
+    replay_stop(r);
+
+    char out[600];
+    snprintf(out, sizeof(out), "%s/out.nv12", dir);
+    long size = file_size(out);
+    long frames = size / (long)frame;
+    printf("wrote %ld bytes = %ld frames (%.1f s at 30 fps), remainder %ld\n",
+        size, frames, frames / 30.0, size % (long)frame);
+    assert(size % (long)frame == 0);
+    assert(frames >= 80 && frames <= 95);
+
+    // Encoder that exits immediately: offers must not block, and stop is clean.
+    cfg.pipeline = "exit 0";
+    r = replay_start(&cfg);
+    assert(r);
+    for (int i = 0; i < 30; i++) {
+        replay_offer(r, &video, &ui);
+        usleep(33333);
+    }
+    replay_stop(r);
+    printf("OK\n");
+    free(nv12); free(argb); free(vbuf);
+    return 0;
+}

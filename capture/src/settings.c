@@ -26,6 +26,29 @@ void settings_init(settings_t* settings)
     settings->no_powerstate = false;
 
     settings->dump_frames = false;
+
+    settings->replay_enabled = false;
+    settings->replay_width = 1280;
+    settings->replay_height = 720;
+    settings->replay_fps = 30;
+    settings->replay_bitrate = 4000000;
+    settings->replay_seconds = 60;
+    settings->replay_segment_seconds = 2;
+    settings->replay_ui_interval = 1;
+    settings->replay_dir = strdup("/tmp/tvreplay");
+    settings->replay_encoder_opts = strdup("");
+    settings->replay_pipeline = strdup("");
+}
+
+static void load_string(jvalue_ref source, const char* key, char** target)
+{
+    jvalue_ref value;
+    if ((value = jobject_get(source, j_cstr_to_buffer(key))) && jis_string(value)) {
+        free(*target);
+        raw_buffer str = jstring_get(value);
+        *target = strdup(str.m_str);
+        jstring_free_buffer(str);
+    }
 }
 
 int settings_load_json(settings_t* settings, jvalue_ref source)
@@ -84,6 +107,26 @@ int settings_load_json(settings_t* settings, jvalue_ref source)
     if ((value = jobject_get(source, j_cstr_to_buffer("nopowerstate"))) && jis_boolean(value))
         jboolean_get(value, &settings->no_powerstate);
 
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay"))) && jis_boolean(value))
+        jboolean_get(value, &settings->replay_enabled);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-width"))) && jis_number(value))
+        jnumber_get_i32(value, &settings->replay_width);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-height"))) && jis_number(value))
+        jnumber_get_i32(value, &settings->replay_height);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-fps"))) && jis_number(value))
+        jnumber_get_i32(value, &settings->replay_fps);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-bitrate"))) && jis_number(value))
+        jnumber_get_i32(value, &settings->replay_bitrate);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-seconds"))) && jis_number(value))
+        jnumber_get_i32(value, &settings->replay_seconds);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-segment-seconds"))) && jis_number(value))
+        jnumber_get_i32(value, &settings->replay_segment_seconds);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-ui-interval"))) && jis_number(value))
+        jnumber_get_i32(value, &settings->replay_ui_interval);
+    load_string(source, "replay-dir", &settings->replay_dir);
+    load_string(source, "replay-encoder-opts", &settings->replay_encoder_opts);
+    load_string(source, "replay-pipeline", &settings->replay_pipeline);
+
     return 0;
 }
 
@@ -110,6 +153,18 @@ int settings_save_json(settings_t* settings, jvalue_ref target)
 
     jobject_set(target, j_cstr_to_buffer("nohdr"), jboolean_create(settings->no_hdr));
     jobject_set(target, j_cstr_to_buffer("nopowerstate"), jboolean_create(settings->no_powerstate));
+
+    jobject_set(target, j_cstr_to_buffer("replay"), jboolean_create(settings->replay_enabled));
+    jobject_set(target, j_cstr_to_buffer("replay-width"), jnumber_create_i32(settings->replay_width));
+    jobject_set(target, j_cstr_to_buffer("replay-height"), jnumber_create_i32(settings->replay_height));
+    jobject_set(target, j_cstr_to_buffer("replay-fps"), jnumber_create_i32(settings->replay_fps));
+    jobject_set(target, j_cstr_to_buffer("replay-bitrate"), jnumber_create_i32(settings->replay_bitrate));
+    jobject_set(target, j_cstr_to_buffer("replay-seconds"), jnumber_create_i32(settings->replay_seconds));
+    jobject_set(target, j_cstr_to_buffer("replay-segment-seconds"), jnumber_create_i32(settings->replay_segment_seconds));
+    jobject_set(target, j_cstr_to_buffer("replay-ui-interval"), jnumber_create_i32(settings->replay_ui_interval));
+    jobject_set(target, j_cstr_to_buffer("replay-dir"), jstring_create(settings->replay_dir));
+    jobject_set(target, j_cstr_to_buffer("replay-encoder-opts"), jstring_create(settings->replay_encoder_opts));
+    jobject_set(target, j_cstr_to_buffer("replay-pipeline"), jstring_create(settings->replay_pipeline));
 
     return 0;
 }

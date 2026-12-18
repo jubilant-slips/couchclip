@@ -1,6 +1,7 @@
 #pragma once
 
 #include "settings.h"
+#include "replay.h"
 #include "unicapture.h"
 #include <glib.h>
 #include <pthread.h>
@@ -19,6 +20,7 @@ typedef struct {
     bool video_backend_initialized;
 
     unicapture_state_t unicapture;
+    replay_state_t* replay;
 
     settings_t* settings;
 

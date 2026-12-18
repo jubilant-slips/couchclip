@@ -1,5 +1,6 @@
 #include "unicapture.h"
 #include "converter.h"
+#include "replay.h"
 #include "log.h"
 #include "utils.h"
 #include <dlfcn.h>
@@ -153,6 +154,10 @@ void* unicapture_run(void* data)
     size_t blended_frame_capacities[MAX_PLANES] = { 0 };
     uint8_t* blend_alpha_y = NULL;
     size_t blend_alpha_y_capacity = 0;
+    uint8_t* ambient_ui_buf = NULL;
+    size_t ambient_ui_capacity = 0;
+    uint8_t* ambient_video_buf = NULL;
+    size_t ambient_video_capacity = 0;
 
     this->vsync_thread_running = true;
     pthread_create(&this->vsync_thread, NULL, unicapture_vsync_handler, this);
@@ -202,6 +207,50 @@ void* unicapture_run(void* data)
             if ((ret = video_capture->acquire_frame(video_capture->state, &video_frame)) != 0) {
                 DBG("video_capture acquire_frame failed: %d", ret);
                 video_frame.pixel_format = PIXFMT_INVALID;
+            }
+        }
+
+        // tv-replay: offer full-size frames to the replay buffer, then scale
+        // down to the ambient output size so the hyperion path costs the same
+        // as before. The raw frames are kept for release_frame().
+        frame_info_t ui_raw = ui_frame;
+        frame_info_t video_raw = video_frame;
+
+        if (this->replay != NULL) {
+            replay_offer(this->replay, &video_raw, &ui_raw);
+        }
+
+        if (this->out_width > 0 && this->out_height > 0) {
+            const int ow = this->out_width;
+            const int oh = this->out_height;
+
+            if (ui_frame.pixel_format == PIXFMT_ARGB && (ui_frame.width != ow || ui_frame.height != oh)
+                && reserve_buffer(&ambient_ui_buf, &ambient_ui_capacity, (size_t)ow * oh * 4) == 0) {
+                ARGBScale(ui_raw.planes[0].buffer, ui_raw.planes[0].stride, ui_raw.width, ui_raw.height,
+                    ambient_ui_buf, ow * 4, ow, oh, kFilterBilinear);
+                memset(&ui_frame, 0, sizeof(ui_frame));
+                ui_frame.pixel_format = PIXFMT_ARGB;
+                ui_frame.width = ow;
+                ui_frame.height = oh;
+                ui_frame.planes[0].buffer = ambient_ui_buf;
+                ui_frame.planes[0].stride = ow * 4;
+            }
+
+            if (video_frame.pixel_format == PIXFMT_YUV420_SEMI_PLANAR && (video_frame.width != ow || video_frame.height != oh)
+                && reserve_buffer(&ambient_video_buf, &ambient_video_capacity, (size_t)ow * oh * 3 / 2) == 0) {
+                NV12Scale(video_raw.planes[0].buffer, video_raw.planes[0].stride,
+                    video_raw.planes[1].buffer, video_raw.planes[1].stride,
+                    video_raw.width, video_raw.height,
+                    ambient_video_buf, ow, ambient_video_buf + (size_t)ow * oh, ow,
+                    ow, oh, kFilterBilinear);
+                memset(&video_frame, 0, sizeof(video_frame));
+                video_frame.pixel_format = PIXFMT_YUV420_SEMI_PLANAR;
+                video_frame.width = ow;
+                video_frame.height = oh;
+                video_frame.planes[0].buffer = ambient_video_buf;
+                video_frame.planes[0].stride = ow;
+                video_frame.planes[1].buffer = ambient_video_buf + (size_t)ow * oh;
+                video_frame.planes[1].stride = ow;
             }
         }
 
@@ -354,12 +403,12 @@ void* unicapture_run(void* data)
 
         uint64_t frame_sent = getticks_us();
 
-        if (ui_frame.pixel_format != PIXFMT_INVALID) {
-            ui_capture->release_frame(ui_capture->state, &ui_frame);
+        if (ui_raw.pixel_format != PIXFMT_INVALID) {
+            ui_capture->release_frame(ui_capture->state, &ui_raw);
         }
 
-        if (video_frame.pixel_format != PIXFMT_INVALID) {
-            video_capture->release_frame(video_capture->state, &video_frame);
+        if (video_raw.pixel_format != PIXFMT_INVALID) {
+            video_capture->release_frame(video_capture->state, &video_raw);
         }
 
         uint64_t frame_released = getticks_us();
@@ -411,6 +460,8 @@ void* unicapture_run(void* data)
         }
     }
     free(blend_alpha_y);
+    free(ambient_ui_buf);
+    free(ambient_video_buf);
 
     converter_release(&ui_converter);
     converter_release(&video_converter);

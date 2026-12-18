@@ -78,6 +78,8 @@ typedef struct _capture_backend {
 typedef int (*unicapture_imagedata_callback_t)(void* data, int width, int height, uint8_t* rgb_data);
 typedef int (*unicapture_imagedata_nv12_callback_t)(void* data, int width, int height, uint8_t* y, uint8_t* uv, int stride_y, int stride_uv);
 
+struct _replay_state;
+
 typedef struct _unicapture_state {
     capture_backend_t* ui_capture;
     capture_backend_t* video_capture;
@@ -102,6 +104,13 @@ typedef struct _unicapture_state {
     void* callback_data;
 
     bool dump_frames;
+
+    // tv-replay: when set, every acquired frame is also offered to the replay
+    // buffer, and frames are scaled down to out_width x out_height before the
+    // ambient (hyperion) blend so capture can run at replay resolution.
+    struct _replay_state* replay;
+    int out_width;
+    int out_height;
 
     struct {
         double framerate;

@@ -1,0 +1,13 @@
+{
+  "replay": true,
+  "replay-width": 1280,
+  "replay-height": 720,
+  "replay-fps": 30,
+  "replay-bitrate": 4000000,
+  "replay-seconds": 60,
+  "replay-segment-seconds": 2,
+  "replay-ui-interval": 1,
+  "replay-dir": "/tmp/tvreplay",
+  "replay-encoder-opts": "",
+  "replay-pipeline": ""
+}

@@ -32,6 +32,19 @@ typedef struct _settings_t {
 
     bool no_hdr;
     bool no_powerstate;
+
+    // tv-replay: rolling "save the last N seconds" buffer
+    bool replay_enabled;
+    int replay_width;
+    int replay_height;
+    int replay_fps;
+    int replay_bitrate;
+    int replay_seconds;
+    int replay_segment_seconds;
+    int replay_ui_interval;
+    char* replay_dir;
+    char* replay_encoder_opts;
+    char* replay_pipeline;
 } settings_t;
 
 void settings_init(settings_t*);

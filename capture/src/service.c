@@ -102,6 +102,16 @@ void service_init_backends(service_t* service)
     cap_backend_config_t config;
     config.resolution_width = settings->width;
     config.resolution_height = settings->height;
+
+    // tv-replay: capture at replay resolution and scale down for hyperion.
+    service->unicapture.out_width = 0;
+    service->unicapture.out_height = 0;
+    if (settings->replay_enabled && settings->replay_width > 0 && settings->replay_height > 0) {
+        config.resolution_width = settings->replay_width;
+        config.resolution_height = settings->replay_height;
+        service->unicapture.out_width = settings->width;
+        service->unicapture.out_height = settings->height;
+    }
     config.fps = settings->fps;
     config.quirks = settings->quirks;
 
@@ -183,11 +193,36 @@ int service_start(service_t* service)
 
     service_init_backends(service);
 
+    service->replay = NULL;
+    if (service->settings->replay_enabled) {
+        settings_t* s = service->settings;
+        replay_config_t rc = {
+            .width = s->replay_width,
+            .height = s->replay_height,
+            .fps = s->replay_fps,
+            .bitrate = s->replay_bitrate,
+            .seconds = s->replay_seconds,
+            .segment_seconds = s->replay_segment_seconds,
+            .ui_interval = s->replay_ui_interval,
+            .dir = s->replay_dir,
+            .encoder_opts = s->replay_encoder_opts,
+            .pipeline = s->replay_pipeline,
+        };
+        // Replay failing must never take the ambient lights down with it.
+        if ((service->replay = replay_start(&rc)) == NULL) {
+            WARN("Replay buffer failed to start; continuing without it");
+        }
+    }
+    service->unicapture.replay = service->replay;
+
     service->running = true;
     int res = unicapture_start(&service->unicapture);
 
     if (res != 0) {
         service->running = false;
+        service->unicapture.replay = NULL;
+        replay_stop(service->replay);
+        service->replay = NULL;
         return res;
     }
 
@@ -196,6 +231,9 @@ int service_start(service_t* service)
         unicapture_stop(&service->unicapture);
         service->connection_loop_running = false;
         service->running = false;
+        service->unicapture.replay = NULL;
+        replay_stop(service->replay);
+        service->replay = NULL;
         return -1;
     }
     return 0;
@@ -211,6 +249,10 @@ int service_stop(service_t* service)
     unicapture_stop(&service->unicapture);
     pthread_join(service->connection_thread, NULL);
     service->running = false;
+
+    service->unicapture.replay = NULL;
+    replay_stop(service->replay);
+    service->replay = NULL;
 
     service_destroy_backends(service);
 
