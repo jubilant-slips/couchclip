@@ -252,6 +252,33 @@ static int write_all(int fd, const uint8_t* buf, size_t len)
     return 0;
 }
 
+enum ui_coverage { UI_TRANSPARENT, UI_OPAQUE, UI_MIXED };
+
+// One pass over the alpha plane per UI refresh lets us skip the blend in the
+// common cases: no UI on screen (video only) or a full-screen opaque app.
+static enum ui_coverage alpha_coverage(const uint8_t* alpha, size_t n)
+{
+    const uint8_t first = alpha[0];
+    if (first != 0 && first != 0xff) {
+        return UI_MIXED;
+    }
+    const uint32_t pattern = first ? 0xffffffffu : 0u;
+    size_t i = 0;
+    for (; i + 4 <= n; i += 4) {
+        uint32_t v;
+        memcpy(&v, alpha + i, 4);
+        if (v != pattern) {
+            return UI_MIXED;
+        }
+    }
+    for (; i < n; i++) {
+        if (alpha[i] != first) {
+            return UI_MIXED;
+        }
+    }
+    return first ? UI_OPAQUE : UI_TRANSPARENT;
+}
+
 static void* replay_run(void* data)
 {
     replay_state_t* this = (replay_state_t*)data;
@@ -269,6 +296,7 @@ static void* replay_run(void* data)
     bool have_ui = false;
     bool ui_dirty = false;
     bool have_out = false;
+    enum ui_coverage coverage = UI_MIXED;
 
     uint64_t clock_start = 0;
     uint64_t written = 0;
@@ -313,10 +341,15 @@ static void* replay_run(void* data)
             if (ui_dirty) {
                 ARGBToNV12(this->work_ui, w * 4, this->ui_nv12, w, this->ui_nv12 + this->y_size, w, w, h);
                 ARGBExtractAlpha(this->work_ui, w * 4, this->ui_alpha, w, w, h);
+                coverage = alpha_coverage(this->ui_alpha, this->y_size);
                 ui_dirty = false;
                 have_ui = true;
             }
-            if (have_video && have_ui) {
+            if (have_video && have_ui && coverage == UI_TRANSPARENT) {
+                memcpy(this->out, this->work_video, this->nv12_size);
+            } else if (have_ui && coverage == UI_OPAQUE) {
+                memcpy(this->out, this->ui_nv12, this->nv12_size);
+            } else if (have_video && have_ui) {
                 BlendPlane(this->ui_nv12, w, this->work_video, w, this->ui_alpha, w, this->out, w, w, h);
                 BlendPlane(this->ui_nv12 + this->y_size, w, this->work_video + this->y_size, w,
                     this->ui_alpha, w * 2, this->out + this->y_size, w, w, h / 2);

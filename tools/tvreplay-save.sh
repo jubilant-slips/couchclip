@@ -1,48 +1,86 @@
 #!/bin/sh
-# Save the last N seconds of the tv-replay buffer as an MP4.
+# Save clips from the tv-replay rolling buffer, cut at the moment of the request.
 #
-# Usage: tvreplay-save.sh [SECONDS] [OUTDIR]
-#   SECONDS  how much to save (default 30)
-#   OUTDIR   where to write the clip (default /tmp/tvreplay/clips)
+#   tvreplay-save.sh freeze               Snapshot the buffer now; prints a snapshot id.
+#   tvreplay-save.sh export ID SECONDS    Write the last SECONDS before the freeze as MP4;
+#                                         prints the clip path and drops the snapshot.
+#   tvreplay-save.sh discard ID           Drop a snapshot (e.g. the user pressed Cancel).
+#   tvreplay-save.sh SECONDS              freeze + export in one go.
 #
-# Environment: TVREPLAY_DIR (segment directory, default /tmp/tvreplay),
-#              TVREPLAY_SEGMENT_SECONDS (default 2).
-# Prints the clip path on success. No re-encoding: segments are joined and
-# remuxed from MPEG-TS to MP4.
+# Freezing hard-links the segments (no copy, they survive the ring deleting
+# them) and records how many bytes the newest segment had, so a menu shown
+# after the press never ends up in the clip. Export joins segments and remuxes
+# MPEG-TS to MP4 without re-encoding.
+#
+# Environment: TVREPLAY_DIR (default /tmp/tvreplay), TVREPLAY_SEGMENT_SECONDS
+# (default 2), TVREPLAY_CLIPS (default $TVREPLAY_DIR/clips).
 set -eu
 
-SECONDS_WANTED="${1:-30}"
 DIR="${TVREPLAY_DIR:-/tmp/tvreplay}"
-OUT="${2:-$DIR/clips}"
 SEG="${TVREPLAY_SEGMENT_SECONDS:-2}"
+CLIPS="${TVREPLAY_CLIPS:-$DIR/clips}"
 
-case "$SECONDS_WANTED" in
-    ''|*[!0-9]*) echo "seconds must be a number" >&2; exit 2 ;;
+die() { echo "$*" >&2; exit 1; }
+is_num() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
+check_id() { case "$1" in snap-[0-9]*) ;; *) die "bad snapshot id: $1" ;; esac; }
+
+freeze() {
+    files=$(ls -1 "$DIR"/seg*.ts 2>/dev/null) || true
+    [ -n "$files" ] || die "no replay segments in $DIR (is replay enabled?)"
+    id="snap-$(date +%Y%m%d-%H%M%S)-$$"
+    snap="$DIR/$id"
+    mkdir -p "$snap"
+    newest=""
+    for f in $files; do
+        ln "$f" "$snap/" 2>/dev/null || cp "$f" "$snap/"
+        newest="$f"
+    done
+    # Size of the segment being written at the moment of the press.
+    wc -c < "$newest" | tr -d ' ' > "$snap/.cut"
+    basename "$newest" > "$snap/.newest"
+    echo "$id"
+}
+
+export_clip() {
+    id="$1"; secs="$2"
+    check_id "$id"; is_num "$secs" || die "seconds must be a number"
+    snap="$DIR/$id"
+    [ -d "$snap" ] || die "no such snapshot: $id"
+    mkdir -p "$CLIPS"
+
+    count=$(( (secs + SEG - 1) / SEG + 1 ))
+    files=$(ls -1 "$snap"/seg*.ts | tail -n "$count")
+    newest="$snap/$(cat "$snap/.newest")"
+    cut=$(cat "$snap/.cut")
+
+    joined="$snap/joined.ts"
+    : > "$joined"
+    for f in $files; do
+        if [ "$f" = "$newest" ]; then
+            head -c "$cut" "$f" >> "$joined"
+        else
+            cat "$f" >> "$joined"
+        fi
+    done
+
+    clip="$CLIPS/replay-${id#snap-}-${secs}s.mp4"
+    if ! gst-launch-1.0 -q filesrc location="$joined" ! tsdemux ! h264parse \
+            ! mp4mux faststart=true ! filesink location="$clip" > "$snap/remux.log" 2>&1; then
+        cp "$snap/remux.log" "$CLIPS/.last-remux-error.log" 2>/dev/null || true
+        die "remux failed, see $CLIPS/.last-remux-error.log"
+    fi
+    rm -rf "$snap"
+    echo "$clip"
+}
+
+case "${1:-}" in
+    freeze) freeze ;;
+    export) [ $# -eq 3 ] || die "usage: $0 export ID SECONDS"; export_clip "$2" "$3" ;;
+    discard) [ $# -eq 2 ] || die "usage: $0 discard ID"; check_id "$2"; rm -rf "${DIR:?}/$2" ;;
+    *)
+        secs="${1:-30}"
+        is_num "$secs" || die "usage: $0 [SECONDS] | freeze | export ID SECONDS | discard ID"
+        id=$(freeze)
+        export_clip "$id" "$secs"
+        ;;
 esac
-
-mkdir -p "$OUT"
-
-# Whole segments covering the request, plus the one being written now.
-COUNT=$(( (SECONDS_WANTED + SEG - 1) / SEG + 1 ))
-FILES=$(ls -1 "$DIR"/seg*.ts 2>/dev/null | tail -n "$COUNT")
-if [ -z "$FILES" ]; then
-    echo "no replay segments in $DIR (is replay enabled?)" >&2
-    exit 1
-fi
-
-STAMP=$(date +%Y%m%d-%H%M%S)
-JOINED="$OUT/.replay-$STAMP-$$.ts"
-CLIP="$OUT/replay-$STAMP.mp4"
-
-# shellcheck disable=SC2086 # word splitting of the file list is intended
-cat $FILES > "$JOINED"
-
-if ! gst-launch-1.0 -q filesrc location="$JOINED" ! tsdemux ! h264parse \
-        ! mp4mux faststart=true ! filesink location="$CLIP" >"$OUT/.remux.log" 2>&1; then
-    echo "remux failed, see $OUT/.remux.log" >&2
-    rm -f "$JOINED"
-    exit 1
-fi
-
-rm -f "$JOINED"
-echo "$CLIP"
