@@ -2,7 +2,7 @@ include(ExternalProject)
 
 ExternalProject_Add(
   libyuv
-  GIT_REPOSITORY https://chromium.googlesource.com/libyuv/libyuv
+  GIT_REPOSITORY https://github.com/lemenkov/libyuv.git
   GIT_TAG fdc71956bdade0012b0628b5011b567c06c72308
   CMAKE_ARGS
     -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
