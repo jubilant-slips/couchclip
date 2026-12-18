@@ -73,3 +73,14 @@ Prototype. Tested on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75:
 Live test on the B4 (0.1.3 + quoted pipeline): replay held 720p30 with 0
 encoder restarts while feeding HyperHDR at 24-25 fps (PicCap alone: ~25);
 about 1.1 cores with `replay-ui-interval` 3; 60 s buffer about 33 MB.
+
+Live test with sound (0.2.1, 6 min, YouTube): 30 fps encoded, 0 encoder
+restarts, sound in every clip (48 kHz stereo AAC), audio/video lip-sync
+confirmed by eye, no drift growth between 3 and 6 min. HyperHDR fed at
+about 26 fps (PicCap alone about 29.5 in that run); frame acquire (15-17 ms)
+is the hotspot. About 1.4 cores total, ring about 35 MB, 60 s clip about
+32 MB. Clips are whole segments, so they run up to about 2 s long.
+
+Not yet done: the Sling-button picker, QR delivery and Glasshouse
+integration; trimming clips to exact length; tests in Stremio, the browser
+and long runs.
