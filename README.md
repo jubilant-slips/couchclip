@@ -33,7 +33,7 @@ Replay is off unless `"replay": true` is in PicCap's config
 or `--replay` is passed on the command line. Other keys, with defaults:
 `replay-width` 1280, `replay-height` 720, `replay-fps` 30, `replay-bitrate`
 4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
-1 (refresh the UI layer every N frames), `replay-dir` `/tmp/tvreplay`,
+3 (refresh the UI layer every N frames), `replay-dir` `/tmp/tvreplay`,
 `replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
 `gst-launch` override).
 
@@ -61,4 +61,6 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 Prototype. Tested on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75:
 `rvenc` encodes 720p at about 43 fps; CPU video+UI blend at 720p reached about
 15 fps in a single thread, which is why replay blends on its own thread.
-On-TV validation of this build is pending.
+Live test on the B4 (0.1.3 + quoted pipeline): replay held 720p30 with 0
+encoder restarts while feeding HyperHDR at 24-25 fps (PicCap alone: ~25);
+about 1.1 cores with `replay-ui-interval` 3; 60 s buffer about 33 MB.

@@ -40,6 +40,10 @@ int main(void)
     assert(strstr(built, "format=i420"));
     assert(strstr(built, "memory:DMABuf"));
     printf("default pipeline: %s\n", built);
+    // The pipeline runs through /bin/sh: it must parse (caps with parentheses need quoting).
+    char check[2300];
+    snprintf(check, sizeof(check), "sh -n -c \"%s\"", built);
+    assert(system(check) == 0);
 
     replay_state_t* r = replay_start(&cfg);
     assert(r);

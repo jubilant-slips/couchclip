@@ -34,7 +34,7 @@ void settings_init(settings_t* settings)
     settings->replay_bitrate = 4000000;
     settings->replay_seconds = 60;
     settings->replay_segment_seconds = 2;
-    settings->replay_ui_interval = 1;
+    settings->replay_ui_interval = 3;
     settings->replay_dir = strdup("/tmp/tvreplay");
     settings->replay_encoder_opts = strdup("");
     settings->replay_pipeline = strdup("");
