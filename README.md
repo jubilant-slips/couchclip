@@ -10,7 +10,7 @@ MIT). One capture feeds two outputs:
 - **Ambient:** frames are scaled down to PicCap's configured size and sent to
   HyperHDR exactly as before.
 - **Replay:** a separate, lower-priority thread blends video and UI at 720p and
-  pipes NV12 into a GStreamer child (`rvscale ! rvenc ! splitmuxsink`), which
+  pipes I420 into a GStreamer child (`rvscale ! rvenc ! splitmuxsink`), which
   keeps rolling 2 s MPEG-TS segments in `/tmp/tvreplay`. If replay falls behind
   it repeats or drops replay frames; the capture thread never waits for it.
 
@@ -26,6 +26,7 @@ without re-encoding.
 | `tools/replay-config.example.json` | Replay keys to merge into PicCap's `config.json` |
 | `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts (with `tests/audio_stub.c`) |
 | `capture/unicapture/audio.c` | TV sound capture (ALSA `hw:0,10`) and AAC encoding via the TV's own libavcodec |
+| `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |
 | `tools/ts2mp4.py` | Remux joined segments (H.264 + AAC) to MP4 on the TV |
 
 ## Configuration
@@ -67,9 +68,13 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 
 ## Status
 
-Prototype. Tested on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75:
-`rvenc` encodes 720p at about 43 fps; CPU video+UI blend at 720p reached about
-15 fps in a single thread, which is why replay blends on its own thread.
-Live test on the B4 (0.1.3 + quoted pipeline): replay held 720p30 with 0
-encoder restarts while feeding HyperHDR at 24-25 fps (PicCap alone: ~25);
-about 1.1 cores with `replay-ui-interval` 3; 60 s buffer about 33 MB.
+Prototype, version 0.2.1. Nothing is installed on the TV: every run so far was a
+temporary test. On an LG OLED65B4AUA (webOS 10.3.2, firmware 33.31.75), a
+6-minute live run held 720p30 with sound and 0 encoder restarts, while feeding
+HyperHDR at about 26 fps (PicCap alone: about 29.5). It used about 1.4 of 4 CPU
+cores and a 35 MB buffer for 60 seconds.
+
+Next: win back the lost ambient frame rate, then test more apps and sound
+outputs. The remote button, 15/30/60 picker and QR code come after that.
+
+Details, numbers and open issues: [docs/findings.md](docs/findings.md).

@@ -1,0 +1,116 @@
+# Findings from the TV
+
+## Hardware and software
+
+- LG OLED65B4AUA (B4, 2024), board K24_ATSC, webOS TV 10.3.2
+  (Rockhopper 10.3.2-33), kernel 5.4.268.
+- SoC: Realtek RTD2885P, 4x Cortex-A55 at up to 1.8 GHz, Mali-G57 MC1.
+- **32-bit userspace** (armv7 hard-float, `/lib/ld-linux.so.3`) running on an
+  aarch64 kernel.
+- RAM: 1.69 GB usable. About 430 MB is available with Chromium open, and swap
+  is in use.
+- `/tmp` is tmpfs (716 MB nominal; it shares RAM). `/media` is eMMC ext4 with
+  3.4 GB free.
+- Tools on the TV: gst-launch-1.0 (GStreamer 1.24), python3, node, busybox,
+  curl. No ffmpeg.
+
+## Capture
+
+- Video plane: `libvtcapture` (`/dev/video60`). **One client at a time.**
+  When a second client opens it, the kernel log shows the first client's
+  device being closed.
+- UI plane: `libhalgal` (`HAL_GAL_CaptureFrameBuffer`, ARGB).
+- PicCap 0.5.3 runs hyperion-webos (commit 00c932f) with these settings:
+  libvtcapture + libhalgal, 384x216 NV12 at 30 fps, priority 150, sending to
+  HyperHDR at 127.0.0.1:19400.
+
+## Encoder
+
+- GStreamer `rvenc` ("Realtek Video Encoder"):
+  - H.264 only; output caps at most 1280x720 and 30 fps.
+  - `target-bitrate` defaults to 3.65 Mbps.
+  - Keyframe every 20 frames.
+- Plain system-memory NV12 input into `rvenc` fails on the first frame. Input has to go
+  through `rvscale` into `video/x-raw(memory:DMABuf)`.
+- Throughput (videotestsrc → rvscale → rvenc):
+  - about 43 fps at 720p with a cheap source;
+  - 20.7 fps with the CPU-drawn "ball" pattern, which was limited by the
+    source, not the encoder.
+- Available: `rawvideoparse`, `splitmuxsink` (with `muxer-factory` and
+  `max-files`), `mpegtsmux`, `mp4mux`, `tsdemux`.
+
+## Second capture next to PicCap (60 s)
+
+- Command: `hyperion-webos -x 1280 -y 720 -f 30 -b libvtcapture -u libhalgal -r -s -t -v`.
+- Frame rate: 14.5 fps on average (10 to 15.2).
+- Time per frame: about 22 ms to convert (UI ARGB → NV12) and about 15 ms to
+  process (alpha extraction and blend).
+- CPU: about 70% of one core.
+- PicCap lost the video device while the test ran. It got it back after the
+  first run. After a second, short run, its process exited.
+
+## What follows from this
+
+- Replay has to live in the same process as the HyperHDR capture: a fork of
+  hyperion-webos.
+- The cost of blending on the CPU is the thing to reduce. That means caching
+  the UI layer and skipping the blend when the UI layer is fully transparent or
+  fully opaque.
+
+## Update 2026-12-18: live tests
+
+### What works in 0.2.1 (6-minute run, YouTube playing, PicCap replaced)
+
+| | Result |
+| --- | --- |
+| Video | 1280x720, 29.7-30.2 fps encoded (mean 29.99), 358 repeated frames, 0 encoder restarts |
+| Sound | 48 kHz stereo AAC, about 131 kbps. Lip-sync looked right to the owner |
+| Ambient feed | mean 26.3 fps, dips to 21. PicCap alone just before: about 29.5 |
+| CPU | capture process 77-92% of a core, `gst-launch` about 56% |
+| Memory | 23 MB + 10 MB RSS, 60 s ring about 35 MB; at least 384 MB stayed available |
+| Clips | 15/30/60 s saved at about 3 and 6 minutes; up to about 2 s longer than asked |
+
+The sound track is 50-59 ms shorter than the video in every clip, with no growth
+between 3 and 6 minutes.
+
+### Permissions
+
+PicCap's Luna role is tied to the executable path, so a copy run from `/tmp` is
+refused ("Invalid permissions for org.webosbrew.piccap.service") and video
+capture then crashes. For tests, `tests/tv-live-test.sh` bind-mounts the build
+over PicCap's folder in a private mount namespace: only the test process sees
+it, PicCap's files are untouched, and PicCap is restarted at the end.
+
+### Encoder input
+
+- NV12 piped straight into `rvscale` encodes as noise at 19-39 Mbps. I420 through
+  `videoconvert` into `rvscale` with DMABuf output is clean and honours the
+  bitrate.
+- `video/x-raw(memory:DMABuf)` must be quoted in a shell pipeline.
+- `tsdemux` does not link to `h264parse ! mp4mux` here, hence `tools/ts2mp4.py`.
+- Segments follow the 20-frame GOP, so they are pruned by age, not by count.
+
+### Sound
+
+- `hw:0,10` is the digital output mix (S16_LE, 48 kHz, stereo). One client at a
+  time; `btaudiosrc` names the same device, so Bluetooth output may compete.
+- `hw:0,12` gives the same sound and can be read at the same time as `hw:0,10`.
+- `hw:1,0` ("FARFIELD") looks like the microphone. Do not use it.
+- The stream needs `snd_pcm_start()`; `snd_pcm_wait()` does not start it.
+- GStreamer has no AAC encoder element, but `libavcodec.so.59` does: about 15%
+  of a core at 160 kbps.
+
+### Not tested yet
+
+- Stremio, the browser and Glasshouse sounds; TV speakers and Bluetooth output.
+- Runs longer than 6 minutes, standby and resume, HDMI inputs.
+- Playing a clip on a phone.
+- Installing it on the TV. Every run so far was temporary.
+
+### Open issues
+
+- The ambient feed is about 11% slower than PicCap alone. The "acquire" step
+  takes 15-17 ms per frame at 720p, against about 2 ms at PicCap's 384x216.
+- `tvreplay-save.sh export` removes its snapshot, so one press gives one length.
+- `libvtcapture.cpp` returns success when creating the capture driver throws, so
+  a refused permission ends in a crash instead of an error message.
