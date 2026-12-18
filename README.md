@@ -68,13 +68,23 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 
 ## Status
 
-Prototype, version 0.2.1. Nothing is installed on the TV: every run so far was a
-temporary test. On an LG OLED65B4AUA (webOS 10.3.2, firmware 33.31.75), a
-6-minute live run held 720p30 with sound and 0 encoder restarts, while feeding
-HyperHDR at about 26 fps (PicCap alone: about 29.5). It used about 1.4 of 4 CPU
-cores and a 35 MB buffer for 60 seconds.
+Prototype. Tested on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75:
+`rvenc` encodes 720p at about 43 fps; CPU video+UI blend at 720p reached about
+15 fps in a single thread, which is why replay blends on its own thread.
+Live test on the B4 (0.1.3 + quoted pipeline): replay held 720p30 with 0
+encoder restarts while feeding HyperHDR at 24-25 fps (PicCap alone: ~25);
+about 1.1 cores with `replay-ui-interval` 3; 60 s buffer about 33 MB.
 
-Next: win back the lost ambient frame rate, then test more apps and sound
-outputs. The remote button, 15/30/60 picker and QR code come after that.
+Live test with sound (0.2.1, 6 min, YouTube): 30 fps encoded, 0 encoder
+restarts, sound in every clip (48 kHz stereo AAC), audio/video lip-sync
+looked right to the owner, no drift growth between 3 and 6 min. HyperHDR fed at
+about 26 fps (PicCap alone about 29.5 in that run); frame acquire (15-17 ms)
+is the hotspot. About 1.4 cores total, ring about 35 MB, 60 s clip about
+32 MB. Clips are whole segments, so they run up to about 2 s long.
 
-Details, numbers and open issues: [docs/findings.md](docs/findings.md).
+Not yet done: the Sling-button picker, QR delivery and Glasshouse
+integration; trimming clips to exact length; tests in Stremio, the browser
+and long runs.
+
+Nothing is installed on the TV yet: every run so far was a temporary test.
+Numbers, TV details and open issues: [docs/findings.md](docs/findings.md).
