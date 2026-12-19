@@ -8,6 +8,8 @@ CC="gcc -std=gnu11 -O2 -Wall -Wextra -Icapture/src -Icapture/unicapture"
 SRC="capture/unicapture/replay.c capture/unicapture/replay_audio.c capture/src/utils.c tests/host_log.c"
 $CC -o "$T/host" tests/replay_host_test.c $SRC -lyuv -lpthread -lm
 $CC -o "$T/av" tests/replay_av_test.c $SRC -lyuv -lpthread -lm
+$CC -o "$T/rate" tests/rate_check_test.c capture/unicapture/rate_check.c
+"$T/rate"
 export PATH="$PWD/tests/fakebin:$PATH" PYTHONDONTWRITEBYTECODE=1
 gst-inspect-1.0 > /dev/null 2>&1 # build the plugin cache once, not in every test
 

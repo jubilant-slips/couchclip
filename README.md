@@ -74,11 +74,16 @@ next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
 | 1080p60 | 15 fps, 30 ms | refused |
 
 With real video, sound and the lights on, 720p30 ran at 30 fps and kept the TV
-about 60% busy. Some video is captured at half its rate, though: a 29.97 fps
-YouTube video (1280x720) arrived at 15 fps, for the lights as well, with the
-recorder idle in between. Not solved yet. Reading frames out of graphics memory is the expensive part: a
+about 60% busy. Reading frames out of graphics memory is the expensive part: a
 720p UI grab takes 7 ms plus 13 ms to copy, so it is done every third frame and
 the copy is spread over those three frames. Video costs under 1 ms per frame.
+
+The TV's driver delivers every Nth frame and works N out only when capture
+starts. Started on a 60 fps video, it then captured a 30 fps one at 15 fps, for
+the lights as well. So the engine compares the rate it gets with the rate of the
+video playing, and restarts the capture when they do not fit
+(`unicapture/rate_check.c`), about 2.5 seconds after such a change. The lights
+keep their last colours for that moment. This runs only with `libvtcapture`.
 
 The engine can only open `libvtcapture` from PicCap's install path; from anywhere
 else it cannot capture the video layer.

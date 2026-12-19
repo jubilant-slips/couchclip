@@ -1,6 +1,7 @@
 add_library(unicapture STATIC
         unicapture.c
         converter.c
+        rate_check.c
         replay.c
         replay_audio.c
 )

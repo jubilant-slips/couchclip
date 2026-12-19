@@ -81,7 +81,10 @@ int service_init(service_t* service, settings_t* settings)
 {
     service->settings = settings;
 
+    // Also called when settings change; the TV only tells the rate when it changes.
+    const double source_fps = service->unicapture.source_fps;
     unicapture_init(&service->unicapture);
+    service->unicapture.source_fps = source_fps;
     service->unicapture.vsync = settings->vsync;
     service->unicapture.fps = settings->fps;
     service->unicapture.target_format = settings->send_nv12 ? PIXFMT_YUV420_SEMI_PLANAR : PIXFMT_RGB;
@@ -459,10 +462,6 @@ static bool videooutput_callback(LSHandle* sh __attribute__((unused)), LSMessage
     jvalue_ref parsed;
     service_t* service = (service_t*)data;
 
-    if (service->settings->no_hdr) {
-        return false;
-    }
-
     // INFO("Videooutput status callback message: %s", LSMessageGetPayload(msg));
 
     jschema_info_init(&schema, jschema_all(), NULL, NULL);
@@ -485,6 +484,18 @@ static bool videooutput_callback(LSHandle* sh __attribute__((unused)), LSMessage
         j_release(&parsed);
         return false;
     }
+    double source_fps = 0;
+    jvalue_ref frame_rate_ref = jobject_get(video_0_ref, j_cstr_to_buffer("frameRate"));
+    if (jis_number(frame_rate_ref)) {
+        jnumber_get_f64(frame_rate_ref, &source_fps);
+    }
+    __atomic_store(&service->unicapture.source_fps, &source_fps, __ATOMIC_RELAXED);
+
+    if (service->settings->no_hdr) {
+        j_release(&parsed);
+        return false;
+    }
+
     jvalue_ref video_info_ref = jobject_get(video_0_ref, j_cstr_to_buffer("videoInfo"));
     if (jis_null(video_info_ref) || !jis_valid(video_info_ref)) {
         j_release(&parsed);
