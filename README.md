@@ -28,6 +28,8 @@ without re-encoding.
 | `tools/replay-config.example.json` | Replay keys to merge into PicCap's `config.json` |
 | `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
 | `tests/app_test.py` | Test of the clip server (needs Docker) |
+| `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |
+| `docs/findings.md` | What was measured on the TV, and how its hardware behaves |
 | `tests/run.sh` | All host tests, including sound and picture sync (needs Docker) |
 
 ## Save button
