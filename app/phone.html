@@ -4,62 +4,214 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="icon" href="/icon.png">
 <title>TV replay</title>
 <style>
-:root{color-scheme:light dark;--bg:#f6f4ef;--ink:#1b1d20;--soft:#6a675f;--btn:#1b1d20;--btn-ink:#f6f4ef}
-@media (prefers-color-scheme:dark){:root{--bg:#15171a;--ink:#f4f1ea;--soft:#a5a29a;--btn:#f4f1ea;--btn-ink:#15171a}}
+:root{color-scheme:light dark;--bg:#f6f4ef;--ink:#1b1d20;--soft:#6a675f;--line:#dedbd3;--raise:#eae7df;--btn:#1b1d20;--btn-ink:#f6f4ef;--red:#b3261e;--on:#8a4b00}
+@media (prefers-color-scheme:dark){:root{--bg:#15171a;--ink:#f4f1ea;--soft:#a5a29a;--line:#303338;--raise:#24272b;--btn:#f4f1ea;--btn-ink:#15171a;--red:#ff8a80;--on:#ffb454}}
 *{margin:0;box-sizing:border-box}
 body{background:var(--bg);color:var(--ink);font:17px/1.45 -apple-system,system-ui,sans-serif;
-  max-width:760px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px 32px}
+  max-width:760px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px 40px}
 h1{font-size:22px;font-weight:650}
-#about{color:var(--soft);margin-top:2px}
-video{display:block;width:100%;aspect-ratio:16/9;margin:18px 0;border-radius:12px;background:#000}
-a.save{display:block;padding:15px;border-radius:12px;background:var(--btn);color:var(--btn-ink);text-align:center;text-decoration:none;font-weight:600}
-a.save:focus-visible{outline:3px solid #ffb454;outline-offset:3px}
-#note{color:var(--soft);margin-top:14px}
+h2{font-size:18px;font-weight:650}
+.soft{color:var(--soft);font-size:15px}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:3px solid var(--on);outline-offset:2px}
+video{display:block;width:100%;aspect-ratio:16/9;margin:16px 0 12px;border-radius:12px;background:#000}
+#lengths{display:flex;gap:4px;padding:4px;margin-bottom:12px;border-radius:12px;background:var(--raise)}
+#lengths button{flex:1;min-height:44px;border-radius:9px}
+#lengths button[aria-pressed=true]{background:var(--bg);font-weight:600}
+#save{display:block;padding:14px;border-radius:12px;background:var(--btn);color:var(--btn-ink);text-align:center;text-decoration:none;font-weight:600}
+#note{margin-top:12px}
+#recent{margin-top:32px}
+.head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:8px}
+#list{list-style:none;padding:0}
+#list li{display:flex;align-items:center;gap:8px;min-height:64px;border-top:1px solid var(--line)}
+.open{flex:1;min-width:0;min-height:64px;text-align:left}
+.open span{display:block}
+.now .open span:first-child{color:var(--on);font-weight:600}
+.act{flex:none;min-height:44px;min-width:44px;padding:0 10px;border-radius:10px}
+.red{color:var(--red)}
+.act svg{display:block;margin:auto}
+#all{border-top:1px solid var(--line);padding-top:8px;display:flex;align-items:center;gap:8px;min-height:60px}
+#all span{flex:1}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
 <h1 id="title">Getting your clip</h1>
-<p id="about" role="status">The TV is still saving it.</p>
+<p id="about" class="soft" role="status">The TV is still saving it.</p>
 <main id="clip" hidden>
   <video id="video" controls playsinline preload="metadata"></video>
-  <a class="save" id="save">Download</a>
-  <p id="note" hidden>This browser may play the clip without sound. Download it and open it in VLC to hear it.</p>
+  <div id="lengths" role="group" aria-label="Length"></div>
+  <a id="save">Download</a>
+  <p id="note" class="soft" hidden>This browser may play the clip without sound. Download it and open it in VLC to hear it.</p>
 </main>
+<section id="recent" hidden>
+  <div class="head"><h2>Recent clips</h2><span id="used" class="soft"></span></div>
+  <ul id="list"></ul>
+  <div id="all"></div>
+</section>
 <script>
-const base = location.pathname.replace(/\/$/, '');
 const $ = id => document.getElementById(id);
+const WHOLE = 60;
 const started = Date.now();
-function missing() {
-  $('title').textContent = 'This clip is gone';
-  $('about').textContent = 'It was deleted from the TV, or the link is not complete.';
+let token = (location.pathname.match(/^\/c\/([\w-]+)/i) || [])[1];
+let key = (location.pathname.match(/^\/r\/([\w-]+)/) || [])[1];
+let clips = [], current = null, seconds = 15, asking = null, timer = null, drawn = '';
+
+function say(title, about) {
+  $('title').textContent = title;
+  $('about').textContent = about;
 }
-async function load() {
-  let clip;
-  try {
-    const r = await fetch(base + '/status');
-    if (r.status === 404) return missing();
-    clip = await r.json();
-  } catch (e) {
-    $('about').textContent = 'Cannot reach the TV. Check that it is on and that you are on the same Wi-Fi.';
-    return setTimeout(load, 3000);
-  }
-  if (!clip.ready) {
-    if (!clip.saving || Date.now() - started > 120000) return missing();
-    return setTimeout(load, 1000);
-  }
-  const when = new Date(clip.saved * 1000);
-  $('title').textContent = 'TV replay';
-  $('about').textContent = when.toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' }) +
-    ', ' + Math.round(clip.duration) + ' seconds, ' + Math.max(1, Math.round(clip.size / 1e6)) + ' MB';
-  $('video').src = base + '/video.mp4?' + clip.size;
-  $('save').href = base + '/download';
+function make(tag, props, ...inside) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...inside);
+  return e;
+}
+const TRASH = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>';
+
+function when(clip) {
+  const d = new Date(clip.saved * 1000), time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / 864e5);
+  return (days === 0 ? 'Today' : days === 1 ? 'Yesterday'
+    : d.toLocaleDateString([], days < 7 ? { weekday: 'long' } : { month: 'short', day: 'numeric' })) + ', ' + time;
+}
+// Clips come out a little longer than asked, because they start at a keyframe.
+function spoken(s) {
+  const near = [15, 30, 60].find(l => Math.abs(s - l) <= 3) || Math.round(s);
+  return near === 60 ? '1 min' : near + ' s';
+}
+function lengths(clip) {
+  return [15, 30].filter(l => l < clip.duration - 3).concat(WHOLE);
+}
+function name(clip, length) { return spoken(length === WHOLE ? clip.duration : length); }
+
+async function get(path, options) {
+  const r = await fetch(path, options);
+  if (!r.ok) throw Object.assign(new Error(), { status: r.status });
+  return r.json();
+}
+
+function open(clip, scroll) {
+  current = clip.token;
+  const can = lengths(clip);
+  seconds = can.includes(clip.downloaded) ? clip.downloaded : can[0];
+  say(when(clip), 'Saved on the TV');
   $('note').hidden = !!$('video').canPlayType('audio/mp4; codecs="ac-3"');
   $('clip').hidden = false;
+  choose(clip, seconds);
+  drawList();
+  if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
 }
-load();
+function choose(clip, length) {
+  seconds = length;
+  const can = lengths(clip), query = '?s=' + length;
+  $('lengths').hidden = can.length < 2;
+  $('lengths').replaceChildren(...can.map(l => {
+    const b = make('button', { textContent: name(clip, l), onclick: () => l !== seconds && choose(clip, l) });
+    b.setAttribute('aria-pressed', l === length);
+    return b;
+  }));
+  $('video').src = '/c/' + clip.token + '/video.mp4' + query;
+  $('save').href = '/c/' + clip.token + '/download' + query;
+  $('save').textContent = 'Download ' + name(clip, length);
+}
+
+function drawList() {
+  $('recent').hidden = false;
+  $('list').replaceChildren(...clips.map(clip => {
+    const li = make('li', { className: clip.token === current ? 'now' : '' });
+    const about = name(clip, WHOLE) + (clip.downloaded ? ', downloaded ' + (lengths(clip).length > 1 ? name(clip, clip.downloaded) : '') : '');
+    li.append(make('button', { className: 'open', onclick: () => open(clip, true) },
+      make('span', { textContent: when(clip) }), make('span', { className: 'soft', textContent: about.trim() })));
+    if (asking === clip.token) {
+      li.append(make('button', { className: 'act', textContent: 'Cancel', onclick: () => { asking = null; drawList(); } }),
+        make('button', { className: 'act red', textContent: 'Delete', onclick: () => erase([clip.token]) }));
+    } else {
+      const b = make('button', { className: 'act', innerHTML: TRASH, onclick: () => { asking = clip.token; drawList(); } });
+      b.setAttribute('aria-label', 'Delete the clip from ' + when(clip));
+      li.append(b);
+    }
+    return li;
+  }));
+  const all = $('all');
+  if (!clips.length) all.replaceChildren(make('span', { className: 'soft', textContent: 'Press the replay button on the remote to save a clip.' }));
+  else if (asking === 'all') {
+    const shown = clips.map(c => c.token);  // not one saved since the question
+    all.replaceChildren(make('span', { textContent: shown.length === 1 ? 'Delete this clip from the TV?' : 'Delete all ' + shown.length + ' clips from the TV?' }),
+      make('button', { className: 'act', textContent: 'Cancel', onclick: () => { asking = null; drawList(); } }),
+      make('button', { className: 'act red', textContent: 'Delete all', onclick: () => erase(shown) }));
+  } else all.replaceChildren(make('button', { className: 'act red', style: 'padding:0', textContent: 'Delete all', onclick: () => { asking = 'all'; drawList(); } }));
+}
+
+function take(library) {
+  clips = library.clips;
+  const mb = n => Math.round(n / (1 << 20));
+  $('used').textContent = mb(library.used) + ' MB of ' + (library.limit >= 1 << 30 ? +(library.limit / (1 << 30)).toFixed(1) + ' GB' : mb(library.limit) + ' MB');
+  if (asking && asking !== 'all' && !clips.some(c => c.token === asking)) asking = null;
+  if (current && !clips.some(c => c.token === current)) {
+    current = null;
+    $('video').removeAttribute('src');
+    $('video').load();
+    $('clip').hidden = true;
+  }
+  if (!current) {
+    const first = clips.find(c => c.token === token) || clips[0];
+    token = null;
+    if (first) return open(first);
+    say('No clips', 'Nothing is saved on the TV.');
+  }
+  // Only when something changed, so a tap is never lost to a redraw.
+  const now = JSON.stringify(clips);
+  if (now !== drawn) drawList();
+  drawn = now;
+}
+async function erase(tokens) {
+  asking = null;
+  try {
+    take(await get('/r/' + key + '/delete', { method: 'POST', body: JSON.stringify({ tokens }) }));
+  } catch (e) {
+    $('about').textContent = 'Not deleted: the TV did not answer. Try again.';
+  }
+  drawList();
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    take(await get('/r/' + key + '/clips'));
+    if (current) $('about').textContent = 'Saved on the TV';
+  } catch (e) {
+    if (e.status === 404) return gone();
+    $('about').textContent = 'Cannot reach the TV. Check that it is on and that you are on the same Wi-Fi.';
+  }
+  if (!document.hidden) timer = setTimeout(refresh, 4000);
+}
+function gone() {
+  say('This clip is gone', 'It was deleted from the TV, or the link is not complete. Press the replay button on the remote and scan the new code to see your clips.');
+}
+async function wait() {
+  let clip;
+  try {
+    clip = await get('/c/' + token + '/status');
+  } catch (e) {
+    if (e.status === 404) return gone();
+    $('about').textContent = 'Cannot reach the TV. Check that it is on and that you are on the same Wi-Fi.';
+    return setTimeout(wait, 3000);
+  }
+  if (!clip.ready) {
+    if (Date.now() - started > 120000) return gone();
+    return setTimeout(wait, 700);
+  }
+  key = clip.key;
+  // A page that lasts longer than this clip, to reload or add to the home screen.
+  history.replaceState(null, '', '/r/' + key);
+  refresh();
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && key) refresh(); });
+if (key) refresh(); else if (token) wait(); else gone();
 </script>
 </body>
 </html>

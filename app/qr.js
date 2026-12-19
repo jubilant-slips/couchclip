@@ -1,5 +1,6 @@
 /*
- * QR codes, from Glasshouse (server/assets/qr.js), unchanged below this comment:
+ * QR codes, from Glasshouse (server/assets/qr.js), changed below this comment from
+ * version 4 in byte mode to version 2 in alphanumeric mode, and to a softer white:
  * https://github.com/rorygallagher2024/glasshouse
  *
  * MIT License
@@ -25,12 +26,14 @@
  * SOFTWARE.
  */
 /*
- * Minimal QR encoder: fixed version 4 (33x33), error correction L, byte mode.
- * One data block, so no interleaving. Enough for a dashboard URL and nothing
- * more, which is the whole point - a general encoder is many times this size.
+ * Minimal QR encoder: fixed version 2 (25x25), error correction L, alphanumeric
+ * mode. One data block, so no interleaving. It holds 47 characters, all capitals,
+ * digits or $%*+-./: and space, which is enough for a link to a clip. Fewer dots
+ * than byte mode needs, so the code can be smaller and scan from as far away.
  */
 
-var QR_VER = 4, QR_SIZE = 33, QR_DATA_CW = 80, QR_EC_CW = 20;
+var QR_VER = 2, QR_SIZE = 25, QR_DATA_CW = 34, QR_EC_CW = 10;
+var QR_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
 
 // GF(256) log tables for the Reed-Solomon pass, built once.
 var GF_EXP = [], GF_LOG = [];
@@ -77,23 +80,22 @@ function rsEncode(data, n) {
   return rem;
 }
 
-/* Mode indicator 0100, then an 8-bit length, then the bytes, then the
-   terminator and the alternating pad bytes the spec calls for. */
+/* Mode indicator 0010, then a 9-bit length, then the characters in pairs of 11
+   bits, then the terminator and the alternating pad bytes the spec calls for. */
 function buildData(str) {
   var bits = [], i, b;
   function push(val, len) {
     for (var k = len - 1; k >= 0; k--) bits.push((val >> k) & 1);
   }
-  var bytes = [];
-  for (i = 0; i < str.length; i++) {
-    var c = str.charCodeAt(i);
-    if (c < 128) bytes.push(c);
-    else return null;          // ASCII only; a URL never needs more
+  if (str.length > 47) return null;
+  push(2, 4);
+  push(str.length, 9);
+  for (i = 0; i < str.length; i += 2) {
+    var x = QR_CHARS.indexOf(str.charAt(i)), y = i + 1 < str.length ? QR_CHARS.indexOf(str.charAt(i + 1)) : 0;
+    if (x < 0 || y < 0) return null;
+    if (i + 1 < str.length) push(x * 45 + y, 11);
+    else push(x, 6);
   }
-  if (bytes.length > QR_DATA_CW - 2) return null;
-  push(4, 4);
-  push(bytes.length, 8);
-  for (i = 0; i < bytes.length; i++) push(bytes[i], 8);
   var cap = QR_DATA_CW * 8;
   for (i = 0; i < 4 && bits.length < cap; i++) bits.push(0);
   while (bits.length % 8 !== 0) bits.push(0);
@@ -139,11 +141,11 @@ function placeFunction(m) {
     m[6][i] = (i % 2 === 0) ? 1 : 0;
     m[i][6] = (i % 2 === 0) ? 1 : 0;
   }
-  // Version 4 has a single alignment pattern, centred on (26, 26).
+  // Version 2 has a single alignment pattern, centred on (18, 18).
   for (var r = -2; r <= 2; r++) {
     for (var c = -2; c <= 2; c++) {
       var on = (Math.abs(r) === 2 || Math.abs(c) === 2 || (r === 0 && c === 0));
-      m[26 + r][26 + c] = on ? 1 : 0;
+      m[18 + r][18 + c] = on ? 1 : 0;
     }
   }
   m[QR_SIZE - 8][8] = 1;   // the always-dark module
@@ -312,8 +314,8 @@ function qrMatrix(text) {
 }
 
 /*
- * Draws a code into an <svg>: a white tile with a two-module quiet zone and
- * the dark modules as one path. Returns false when the text will not fit.
+ * Draws a code into an <svg>: an off-white tile, easier on the eyes in a dark
+ * room, with a two-module quiet zone and the dark modules as one path. Returns false when the text will not fit.
  */
 function qrDraw(svg, text) {
   var m = qrMatrix(text);
@@ -326,7 +328,7 @@ function qrDraw(svg, text) {
   }
   var s = QR_SIZE + 4;
   svg.setAttribute('viewBox', '-2 -2 ' + s + ' ' + s);
-  svg.innerHTML = '<rect x="-2" y="-2" width="' + s + '" height="' + s + '" fill="#fff"/>' +
+  svg.innerHTML = '<rect x="-2" y="-2" width="' + s + '" height="' + s + '" fill="#dedbd3"/>' +
                   '<path d="' + d + '" fill="#000"/>';
   return true;
 }

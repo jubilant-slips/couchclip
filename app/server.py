@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Clip server for TV Replay.
 
-The TV app (index.html) asks it to save what was just on screen, and a phone on
-the same network opens the clip from the link in the QR code.
+The TV app (index.html) asks it to save the last minute, and a phone on the same
+network opens the clip from the link in the QR code. The phone picks the length,
+which is cut as it is sent (mp4cut.py), and can see and delete the other clips.
 
-Only the TV itself can save or delete (/api/). From the network a clip can only
-be opened by its link, which holds a random token; nothing lists the clips.
+Only the TV itself can save (/api/). From the network everything needs a link that
+holds a random token: /C/TOKEN for one clip, and /r/KEY for all of them, which a
+phone is given once it has opened a clip that exists.
 """
 import json
 import os
@@ -19,20 +21,32 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from mp4cut import cut
+from setup import luna
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("TVREPLAY_PORT", "8095"))
 RING = os.environ.get("TVREPLAY_DIR", "/tmp/tvreplay")
 CLIPS = os.environ.get("TVREPLAY_CLIPS", "/media/developer/tvreplay/clips")
 SAVE = os.environ.get("TVREPLAY_SAVE", os.path.join(HERE, "tvreplay-save.sh"))
 INDEX = os.path.join(CLIPS, ".index.json")
-LENGTHS = (15, 30, 60)
-KEEP_SNAPSHOT = 180  # s; a snapshot holds its part of the buffer in memory
+KEY = os.path.join(CLIPS, ".key")
+APP = "org.tvreplay.app"
+LENGTH = 60  # s saved on each press
+CUTS = ("15", "30", "60")
+# Capitals and digits only: the QR code stays small (see qr.js).
+LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 STALE = 10  # s without a new segment: nothing is being recorded
 MIN_FREE = 200 << 20
+MAX_CLIPS = int(os.environ.get("TVREPLAY_MAX_MB", "0")) << 20  # 0: depends on the TV, see limit()
+LOAD_CHECK = 120  # s between checks that the app is still loaded
 
-lock = threading.Lock()  # guards index and snapshots
+lock = threading.Lock()  # guards index
 exporting = threading.Lock()  # one remux at a time, it is heavy for the TV
-snapshots = {}  # token -> (snapshot id, time)
+saving = set()  # tokens of clips being written
+failed = {}  # token -> why it was not saved
+opened = set()  # tokens a phone has opened since the press
+card_closed = threading.Event()
 
 
 class Problem(Exception):
@@ -54,7 +68,7 @@ def store_index():
 
 
 def run_save(*args):
-    env = dict(os.environ, TVREPLAY_DIR=RING, TVREPLAY_CLIPS=CLIPS, TVREPLAY_KEEP="1")
+    env = dict(os.environ, TVREPLAY_DIR=RING, TVREPLAY_CLIPS=CLIPS)
     # Cutting a clip gives way to the recording and the lights.
     nice = ["nice", "-n", "10"] if args[0] == "export" else []
     p = subprocess.run(nice + ["sh", SAVE] + [str(a) for a in args],
@@ -62,20 +76,6 @@ def run_save(*args):
     if p.returncode:
         raise RuntimeError(p.stderr.strip() or "tvreplay-save.sh failed")
     return p.stdout.strip()
-
-
-def drop(token):
-    with exporting:  # not from under a clip being cut
-        with lock:
-            snap = snapshots.pop(token, None)
-        if snap:
-            run_save("discard", snap[0])
-
-
-def drop_old():
-    for token, (_, at) in list(snapshots.items()):
-        if time.time() - at > KEEP_SNAPSHOT:
-            drop(token)
 
 
 def recording():
@@ -112,35 +112,55 @@ def press():
     if not recording():
         raise Problem("off")
     snap = run_save("freeze")
-    token = secrets.token_urlsafe(9)
-    with lock:
-        snapshots[token] = (snap, time.time())
-    for other in [t for t in list(snapshots) if t != token]:
-        threading.Thread(target=drop, args=(other,), daemon=True).start()
+    token = "".join(secrets.choice(LETTERS) for _ in range(14))
+    saving.add(token)
+    threading.Thread(target=save, args=(token, snap)).start()
     host = lan_address()
-    return {"token": token, "url": "http://%s:%d/c/%s" % (host, PORT, token) if host else None}
+    return {"token": token, "url": "HTTP://%s:%d/C/%s" % (host, PORT, token) if host else None}
 
 
-def clip(token, seconds):
-    if seconds not in LENGTHS:
-        raise Problem("length")
-    with exporting:
-        with lock:
-            snap = snapshots.get(token)
-        if not snap:
-            raise Problem("gone")
-        if shutil.disk_usage(CLIPS).free < MIN_FREE:
-            raise Problem("full")
-        path = run_save("export", snap[0], seconds)
-        with lock:
-            old = index.get(token)
-            index[token] = {"file": os.path.basename(path), "saved": int(time.time()),
-                            "duration": round(duration(path), 1), "size": os.path.getsize(path)}
-            store_index()
-        # Another length from the same press takes the place of the first.
-        if old and old["file"] != index[token]["file"]:
-            remove(old["file"])
-    return describe(token)
+def save(token, snap):
+    try:
+        with exporting:
+            make_room()
+            if shutil.disk_usage(CLIPS).free < MIN_FREE:
+                raise Problem("full")
+            path = run_save("export", snap, LENGTH)
+            with lock:
+                index[token] = entry_of(path)
+                store_index()
+            make_room(os.path.basename(path))
+    except Exception as e:
+        failed[token] = str(e) if isinstance(e, Problem) else "failed"
+        print("save: %s" % e, flush=True)
+        run_save("discard", snap)
+    finally:
+        saving.discard(token)
+
+
+def entry_of(path):
+    s = os.stat(path)
+    return {"file": os.path.basename(path), "saved": int(s.st_mtime),
+            "duration": round(duration(path), 1), "size": s.st_size}
+
+
+def check_index():
+    """Match the index to the files: some may have come or gone without this server."""
+    there = {e.name for e in os.scandir(CLIPS) if re.match(r"replay-.*\.mp4$", e.name)}
+    for token in [t for t, c in index.items() if c["file"] not in there]:
+        del index[token]
+    for name in there - {c["file"] for c in index.values()}:
+        index["".join(secrets.choice(LETTERS) for _ in range(14))] = entry_of(os.path.join(CLIPS, name))
+    store_index()
+
+
+def library_key():
+    """The part of the link to all clips that cannot be guessed."""
+    if not os.path.exists(KEY):
+        with open(os.open(KEY, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
+            f.write(secrets.token_urlsafe(12))
+    with open(KEY) as f:
+        return f.read().strip()
 
 
 def remove(name):
@@ -150,23 +170,49 @@ def remove(name):
         pass
 
 
-def delete(token):
-    with exporting:
+def limit(used):
+    """How much the clips may take: half of what they and the free space are together.
+
+    So a TV of any size keeps as much free as the clips use, and when apps need
+    more space the clips give way bit by bit.
+    """
+    return MAX_CLIPS or (shutil.disk_usage(CLIPS).free + used) // 2
+
+
+def make_room(newest=None):
+    """Delete the oldest clips while all of them take more than their limit."""
+    found = [e for e in os.scandir(CLIPS) if re.match(r"replay-.*\.mp4$", e.name)]
+    total = sum(e.stat().st_size for e in found)
+    most = limit(total)
+    for e in sorted(found, key=lambda e: e.stat().st_mtime):
+        if total <= most:
+            break
+        if e.name == newest:
+            continue
+        total -= e.stat().st_size
+        remove(e.name)
         with lock:
-            entry = index.pop(token, None)
+            for token in [t for t, c in index.items() if c["file"] == e.name]:
+                del index[token]
             store_index()
-        if entry:
-            remove(entry["file"])
-    drop(token)
-    return {}
+        print("deleted %s to make room" % e.name, flush=True)
 
 
-def describe(token):
-    entry = index.get(token)
-    if entry and os.path.exists(os.path.join(CLIPS, entry["file"])):
-        return {"ready": True, "duration": entry["duration"], "size": entry["size"],
-                "saved": entry["saved"], "opened": entry.get("opened", False)}
-    return {"ready": False, "saving": token in snapshots}
+def delete(tokens):
+    with lock:
+        gone = [index.pop(t) for t in tokens if t in index]
+        store_index()
+    for c in gone:
+        remove(c["file"])
+
+
+def library():
+    with lock:
+        clips = [dict(c, token=t) for t, c in index.items()]
+    clips.sort(key=lambda c: -c["saved"])
+    used = sum(c["size"] for c in clips)
+    return {"clips": [{k: c.get(k) for k in ("token", "saved", "duration", "size", "downloaded")} for c in clips],
+            "used": used, "limit": limit(used), "saving": bool(saving)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -204,10 +250,16 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if not 0 <= length <= 1000:
+        if not 0 <= length <= 20000:
             self.close_connection = True
             return self.reply(400, {"error": "request"})
         raw = self.rfile.read(length)
+        if self.path == "/r/%s/delete" % key:
+            try:
+                delete([str(t) for t in json.loads(raw)["tokens"]])
+            except (ValueError, KeyError, TypeError):
+                return self.reply(400, {"error": "request"})
+            return self.reply(200, library())
         if not self.from_tv_app():
             return self.reply(403, {"error": "forbidden"})
         cors = [("Access-Control-Allow-Origin", self.headers.get("Origin", "null"))]
@@ -216,14 +268,11 @@ class Handler(BaseHTTPRequestHandler):
             token = str(body.get("token", ""))
             if self.path == "/api/press":
                 out = press()
-            elif self.path == "/api/clip":
-                out = clip(token, body.get("seconds"))
             elif self.path == "/api/status":
-                out = describe(token)
-            elif self.path == "/api/delete":
-                out = delete(token)
+                out = {"ready": token in index, "opened": token in opened,
+                       "error": None if token in index or token in saving else failed.get(token, "failed")}
             elif self.path == "/api/done":
-                drop(token)
+                card_closed.set()
                 out = {}
             else:
                 return self.reply(404, {"error": "path"}, headers=cors)
@@ -236,32 +285,42 @@ class Handler(BaseHTTPRequestHandler):
             print("%s: %s" % (self.path, e), flush=True)
             self.reply(500, {"error": "failed"}, headers=cors)
 
+    def page(self, status):
+        with open(os.path.join(HERE, "phone.html"), "rb") as f:
+            self.reply(status, f.read(), "text/html; charset=utf-8")
+
     def do_GET(self):
-        m = re.match(r"/c/([\w-]{12})(/status|/video\.mp4|/download)?$", self.path.split("?")[0])
-        if not m or (m.group(1) not in index and m.group(1) not in snapshots):
-            with open(os.path.join(HERE, "phone.html"), "rb") as f:
-                return self.reply(404, f.read(), "text/html; charset=utf-8")
+        path, _, query = self.path.partition("?")
+        if path == "/icon.png":
+            with open(os.path.join(HERE, "assets/icon130.png"), "rb") as f:
+                return self.reply(200, f.read(), "image/png")
+        if path == "/r/" + key:
+            return self.page(200)
+        if path == "/r/%s/clips" % key:
+            return self.reply(200, library())
+        m = re.match(r"/[cC]/([\w-]{12,14})(/status|/video\.mp4|/download)?$", path)
+        if not m or (m.group(1) not in index and m.group(1) not in saving):
+            return self.page(404)
         token, what = m.groups()
         if what is None:
-            with open(os.path.join(HERE, "phone.html"), "rb") as f:
-                return self.reply(200, f.read(), "text/html; charset=utf-8")
-        state = describe(token)
+            return self.page(200)
         if what == "/status":
-            if state["ready"] and not state["opened"]:
-                with lock:
-                    if token in index:
-                        index[token]["opened"] = True
-                        store_index()
-            return self.reply(200, state)
-        if not state["ready"]:
+            opened.add(token)
+            return self.reply(200, {"ready": token in index, "key": key})
+        entry = index.get(token)
+        if not entry:
             return self.reply(404, {"error": "not ready"})
-        self.send_file(os.path.join(CLIPS, index[token]["file"]), what == "/download")
+        m = re.search(r"(?:^|&)s=(\d+)(?:&|$)", query)
+        seconds = m.group(1) if m and m.group(1) in CUTS else "60"
+        self.send_clip(token, entry, int(seconds), what == "/download")
 
     do_HEAD = do_GET
 
-    def send_file(self, path, download):
+    def send_clip(self, token, entry, seconds, download):
+        path = os.path.join(CLIPS, entry["file"])
+        header, offset = cut(path, seconds) if seconds < LENGTH else (b"", 0)
         with open(path, "rb") as f:
-            size = os.fstat(f.fileno()).st_size
+            size = len(header) + os.fstat(f.fileno()).st_size - offset
             start, end, status = 0, size - 1, 200
             # Safari only plays video from a server that answers ranges.
             m = re.match(r"bytes=(\d*)-(\d*)$", self.headers.get("Range", ""))
@@ -282,39 +341,59 @@ class Handler(BaseHTTPRequestHandler):
             if status == 206:
                 self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, size))
             if download:
-                self.send_header("Content-Disposition", 'attachment; filename="%s"' % os.path.basename(path))
+                self.send_header("Content-Disposition", 'attachment; filename="%s-%ds.mp4"' % (
+                    re.sub(r"(-\d+)?-\d+s\.mp4$", "", entry["file"]), min(seconds, round(entry["duration"]))))
             self.end_headers()
             if self.command == "HEAD":
                 return
-            f.seek(start)
             left = end - start + 1
+            data = header[start:end + 1]
+            f.seek(offset + max(0, start - len(header)))
             try:
                 while left > 0:
-                    data = f.read(min(left, 1 << 18))
+                    data = data or f.read(min(left, 1 << 18))
                     if not data:
                         break
                     self.wfile.write(data)
                     left -= len(data)
+                    data = b""
             except OSError:  # the phone stopped reading
                 self.close_connection = True
+        if download and not left and end == size - 1:
+            with lock:
+                if token in index:
+                    index[token]["downloaded"] = seconds
+                    store_index()
 
 
-def tidy():
+def keep_loaded():
+    """Keep the app loaded without a window, so that the button shows the card
+    at once. It ends each time the card closes, and the TV may end it too."""
+    def ask(uri, params):
+        return luna("luna://" + uri, params, lambda s: s.rstrip().endswith("}"))
     while True:
-        time.sleep(30)
         try:
-            drop_old()
+            on = '"Active"' in ask("com.webos.service.tvpower/power/getPowerState", {})
+            running = ask("com.webos.applicationManager/running", {}) if on else ""
+            if '"running"' in running and '"%s"' % APP not in running:
+                ask("com.webos.applicationManager/launch", {"id": APP, "preload": "full"})
         except Exception as e:
-            print("tidy: %s" % e, flush=True)
+            print("preload: %s" % e, flush=True)
+        if card_closed.wait(LOAD_CHECK):
+            card_closed.clear()
+            time.sleep(1)  # the card fades out and closes
 
 
 if __name__ == "__main__":
     os.makedirs(CLIPS, exist_ok=True)
     index = load_index()
+    check_index()
+    key = library_key()
     if os.path.isdir(RING):
         for name in os.listdir(RING):  # left by an earlier run
             if re.match(r"snap-\d", name):
                 shutil.rmtree(os.path.join(RING, name), ignore_errors=True)
     ThreadingHTTPServer.daemon_threads = True
-    threading.Thread(target=tidy, daemon=True).start()
+    if shutil.which("luna-send"):
+        threading.Thread(target=keep_loaded, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

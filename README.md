@@ -22,7 +22,7 @@ without re-encoding.
 | Path | What |
 | --- | --- |
 | `capture/` | hyperion-webos fork; replay code in `unicapture/replay.c` |
-| `app/` | The save card on the TV, the clip server and the phone page |
+| `app/` | The card on the TV, the clip server and the phone page |
 | `tools/install-tv.sh` | Install or remove `app/` on a TV |
 | `tools/tvreplay-save.sh` | Save the last N seconds as MP4 |
 | `tools/replay-config.example.json` | Replay keys to merge into PicCap's `config.json` |
@@ -41,16 +41,33 @@ This adds the TV Replay app and a clip server, started at boot from
 example with [Glasshouse](https://github.com/rorygallagher2024/glasshouse)
 (Remote, then the button, then TV Replay).
 
-Pressing the button saves the last 30 seconds and shows a card with a QR code to
-open the clip on a phone. The card can change the length to 15 seconds or a
-minute, or delete the clip. The buffer is held before the card is drawn, so the
-card is not in the clip. Pressing the button again closes the card. Clips stay in
-`/media/developer/tvreplay/clips`.
+Pressing the button saves the last minute and shows a small card with a QR code
+in the top right corner. The buffer is held before the card is drawn, so the card
+is not in the clip.
 
-The server listens on port 8095. Only the app on the TV can save or delete.
-Anyone on the network who has a clip's link can open that clip; links hold a
-random token and are not listed anywhere. It is plain HTTP, so do not forward
-the port. Sound is AC-3, which Chrome does not play; the phone page says so.
+- **With a phone:** scan the code. The card closes, and the phone shows the last 15
+  seconds, which can be changed to 30 seconds or the whole minute and downloaded.
+- **Without one:** the clip is saved anyway. OK, or any other button, puts the card
+  away, and it goes by itself after 15 seconds.
+
+The phone page also lists the earlier clips, to watch, download or delete one, or
+to delete all of them. Add it to the home screen to open it without a code.
+
+The TV keeps the whole minute, about 32 MB, in `/media/developer/tvreplay/clips`,
+and cuts the shorter lengths as it sends them (`app/mp4cut.py`). Clips may take half
+of the space they and the free space make up together, so the TV always keeps at
+least as much free as they use. Over that, saving one deletes the oldest, so download
+the ones worth keeping. `TVREPLAY_MAX_MB`, set in `app/run.sh`, sets a fixed limit
+instead.
+
+Starting the app takes the TV two to four seconds, so the server keeps it loaded
+without a window (`"preload": "full"`) and the button only has to show it.
+
+The server listens on port 8095. Only the app on the TV can save. Any phone that has
+opened a clip gets the link to all of them and can delete them; the links hold random
+tokens, and delete `clips/.key` and restart the TV to make a new one. It is plain
+HTTP, so do not forward the port. Sound is AC-3, which Chrome does not play; the
+phone page says so.
 
 ## Configuration
 
