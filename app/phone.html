@@ -99,7 +99,7 @@ function open(clip, scroll) {
   const can = lengths(clip);
   seconds = can.includes(clip.downloaded) ? clip.downloaded : can[0];
   say(when(clip), 'Saved on the TV');
-  $('note').hidden = !!$('video').canPlayType('audio/mp4; codecs="ac-3"');
+  $('note').hidden = clip.sound !== 'ac-3' || !!$('video').canPlayType('audio/mp4; codecs="ac-3"');
   $('clip').hidden = false;
   choose(clip, seconds);
   drawList();

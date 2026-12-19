@@ -43,9 +43,12 @@ int main(void)
 
     // It runs through sh -c, so the shell has to accept it, with and without sound.
     char check[2200];
-    for (int sound = 0; sound < 2; sound++) {
+    for (int sound = 0; sound < 3; sound++) {
         def.audio_device = sound ? "hw:0,10" : NULL;
+        def.audio_aac = sound == 2;
         assert(replay_build_pipeline(&def, built, sizeof(built)) == 0);
+        assert((strstr(built, "avenc_ac3") != NULL) == (sound == 1));
+        assert((strstr(built, "aacparse") != NULL) == (sound == 2));
         FILE* sh = popen("sh -n", "w");
         snprintf(check, sizeof(check), "%s\n", built);
         fputs(check, sh);

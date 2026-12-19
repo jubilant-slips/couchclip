@@ -68,8 +68,8 @@ without a window (`"preload": "full"`) and the button only has to show it.
 The server listens on port 8095. Only the app on the TV can save. Any phone that has
 opened a clip gets the link to all of them and can delete them; the links hold random
 tokens, and delete `clips/.key` and restart the TV to make a new one. It is plain
-HTTP, so do not forward the port. Sound is AC-3, which Chrome does not play; the
-phone page says so.
+HTTP, so do not forward the port. Clips with AC-3 sound (see below) are silent in
+Chrome; the phone page says so.
 
 ## Configuration
 
@@ -110,7 +110,10 @@ else it cannot capture the video layer.
 ### Sound
 
 Off by default. `"replay-audio": true` records the TV's sound as 48 kHz stereo
-AC-3 (the TV's GStreamer has no AAC encoder). `replay-audio-device` is the ALSA
+AAC. The TV's GStreamer has no AAC encoder, so the engine uses the TV's
+`libavcodec.so.59` (`unicapture/replay_aac.c`). A TV without that version, or
+`"replay-audio-codec": "ac3"`, records AC-3 instead, which Chrome does not play.
+`replay-audio-device` is the ALSA
 capture device, default `hw:0,10`, which carries the TV's sound on the B4. Other
 models differ, and some capture devices are microphones, so check before turning
 it on. `replay-audio-delay-ms` (default 0) moves the sound later, or earlier if
@@ -139,6 +142,8 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 ## Status
 
 Prototype. Works on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75: 720p30
-with sound, next to HyperHDR, in runs of under a minute. Not checked yet: long
-runs, HDMI and protected sources, Bluetooth sound, and sound/picture offset on
-the TV itself.
+with sound, next to HyperHDR, in runs of under a minute. With made-up
+flashes and beeps (`tests/replay_av_test.c`, `REAL_ENCODER=1`) the TV's recorder
+puts the sound within about 10 ms of the picture. Not checked yet: long runs, HDMI
+and protected sources, Bluetooth sound, and the offset with real video, which adds
+the TV's own capture delays.

@@ -4,10 +4,13 @@ add_library(unicapture STATIC
         rate_check.c
         replay.c
         replay_audio.c
+        replay_aac.c
 )
 set(UNICAPTURE_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR} "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 target_include_directories(unicapture PUBLIC ${UNICAPTURE_INCLUDE_DIRS})
-target_link_libraries(unicapture PUBLIC yuv)
+# Headers only: the TV's libavcodec is opened at run time (replay_aac.c).
+target_include_directories(unicapture PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../third_party/ffmpeg-5.0)
+target_link_libraries(unicapture PUBLIC yuv dl)
 
 # "Unified" v2 Backends
 set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

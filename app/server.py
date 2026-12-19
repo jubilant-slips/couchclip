@@ -138,10 +138,19 @@ def save(token, snap):
         saving.discard(token)
 
 
+def sound_of(path):
+    """Which sound a clip has: its header, at the start, names the format."""
+    with open(path, "rb") as f:
+        size = struct.unpack(">I", f.read(4))[0]  # ftyp, then moov
+        f.seek(size)
+        head = f.read(struct.unpack(">I", f.read(4))[0])
+    return "aac" if b"mp4a" in head else "ac-3" if b"ac-3" in head else None
+
+
 def entry_of(path):
     s = os.stat(path)
     return {"file": os.path.basename(path), "saved": int(s.st_mtime),
-            "duration": round(duration(path), 1), "size": s.st_size}
+            "duration": round(duration(path), 1), "size": s.st_size, "sound": sound_of(path)}
 
 
 def check_index():
@@ -149,6 +158,9 @@ def check_index():
     there = {e.name for e in os.scandir(CLIPS) if re.match(r"replay-.*\.mp4$", e.name)}
     for token in [t for t, c in index.items() if c["file"] not in there]:
         del index[token]
+    for c in index.values():
+        if "sound" not in c:  # saved by an earlier version
+            c["sound"] = sound_of(os.path.join(CLIPS, c["file"]))
     for name in there - {c["file"] for c in index.values()}:
         index["".join(secrets.choice(LETTERS) for _ in range(14))] = entry_of(os.path.join(CLIPS, name))
     store_index()
@@ -211,7 +223,7 @@ def library():
         clips = [dict(c, token=t) for t, c in index.items()]
     clips.sort(key=lambda c: -c["saved"])
     used = sum(c["size"] for c in clips)
-    return {"clips": [{k: c.get(k) for k in ("token", "saved", "duration", "size", "downloaded")} for c in clips],
+    return {"clips": [{k: c.get(k) for k in ("token", "saved", "duration", "size", "sound", "downloaded")} for c in clips],
             "used": used, "limit": limit(used), "saving": bool(saving)}
 
 

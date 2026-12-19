@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Measures flash-to-beep offsets in a clip from replay_av_test.
 
-usage: check_clip.py CLIP MIN_SECONDS MAX_OFFSET_MS MIN_BEEPS [silent|notrack]
+usage: check_clip.py CLIP MIN_SECONDS MAX_OFFSET_MS MIN_BEEPS [silent|notrack|ac3]
 """
 import array
 import json
@@ -25,7 +25,7 @@ def onsets(levels, times, threshold):
 
 info = json.loads(run("ffprobe", "-v", "warning", "-show_streams", "-show_format", "-of", "json", clip))
 codecs = [s["codec_name"] for s in info["streams"]]
-assert codecs == (["h264"] if mode == "notrack" else ["h264", "ac3"]), codecs
+assert codecs == (["h264"] if mode == "notrack" else ["h264", "ac3" if mode == "ac3" else "aac"]), codecs
 seconds = float(info["format"]["duration"])
 assert seconds >= min_seconds, "clip is only %.2f s" % seconds
 

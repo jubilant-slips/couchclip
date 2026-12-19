@@ -3,8 +3,8 @@
 /*
  * Audio for the replay buffer.
  *
- * A thread reads the TV's sound from an `arecord` child process and writes raw
- * PCM into the encoder's audio pipe. The stream it writes is continuous by
+ * A thread reads the TV's sound from an `arecord` child process and writes it into
+ * the encoder's audio pipe, as AAC (replay_aac.h) or as raw PCM. The stream it writes is continuous by
  * construction: sample N always belongs to real time epoch + N / rate, the same
  * rule the video frames follow, so the two stay in sync for as long as the
  * encoder runs. The sound card's clock drift is absorbed one sample at a time,
@@ -12,6 +12,7 @@
  * problems never hold up the video.
  */
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #define REPLAY_AUDIO_RATE 48000
@@ -22,8 +23,9 @@ typedef struct _replay_audio replay_audio_t;
 #ifdef __cplusplus
 extern "C" {
 #endif
-// delay_ms > 0 makes the sound later in the clip. Returns NULL on failure.
-replay_audio_t* replay_audio_start(const char* device, int delay_ms, const char* log_dir);
+// delay_ms > 0 makes the sound later in the clip. With aac the pipe gets ADTS AAC
+// instead of PCM. Returns NULL on failure.
+replay_audio_t* replay_audio_start(const char* device, int delay_ms, bool aac, const char* log_dir);
 void replay_audio_stop(replay_audio_t* audio);
 
 // Gives the thread the write end of a new encoder's audio pipe (it takes
