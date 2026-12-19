@@ -19,8 +19,8 @@ RING, CLIPS = T + "/ring", T + "/clips"
 os.mkdir(RING)
 os.mkdir(CLIPS)
 PORT = 8095
-env = dict(os.environ, TVREPLAY_DIR=RING, TVREPLAY_CLIPS=CLIPS, TVREPLAY_SAVE="tools/tvreplay-save.sh",
-           TVREPLAY_MAX_MB="50")
+env = dict(os.environ, COUCHCLIP_DIR=RING, COUCHCLIP_CLIPS=CLIPS, COUCHCLIP_SAVE="tools/couchclip-save.sh",
+           COUCHCLIP_MAX_MB="50")
 
 
 def call(method, path, body=None, headers=None, host="127.0.0.1"):
@@ -218,7 +218,7 @@ try:
             break
         time.sleep(0.1)
     assert secure == "https://%s:8096" % lan, secure
-    r, authority = call("GET", "/tv-replay.crt", host=lan)
+    r, authority = call("GET", "/couchclip.crt", host=lan)
     assert r.status == 200 and authority.count(b"BEGIN CERTIFICATE") == 1 and b"PRIVATE" not in authority
     trusting = ssl.create_default_context(cadata=authority.decode())
 
@@ -276,9 +276,9 @@ try:
     # A clip that cannot be written says so, and lets go of the buffer.
     server.terminate()
     server.wait()
-    env["TVREPLAY_SAVE"] = T + "/broken.sh"
-    with open(env["TVREPLAY_SAVE"], "w") as f:
-        f.write('[ "$1" = export ] && exit 1; exec sh tools/tvreplay-save.sh "$@"')
+    env["COUCHCLIP_SAVE"] = T + "/broken.sh"
+    with open(env["COUCHCLIP_SAVE"], "w") as f:
+        f.write('[ "$1" = export ] && exit 1; exec sh tools/couchclip-save.sh "$@"')
     server = start()
     assert save()[1]["error"] == "failed" and not [n for n in os.listdir(RING) if n.startswith("snap-")]
 

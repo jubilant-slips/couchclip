@@ -15,7 +15,7 @@ add_compile_options(${_cflags_list} -Wall -Wextra -Wpedantic -Werror -DSECURITY_
 
 option(PICCAP "Run under PicCap's service name, to replace the engine inside PicCap" OFF)
 if(PICCAP)
-    add_definitions(-DTVREPLAY_PICCAP)
+    add_definitions(-DCOUCHCLIP_PICCAP)
 endif()
 
 find_package(PkgConfig REQUIRED)
@@ -47,7 +47,7 @@ add_custom_target(version
   ${CMAKE_COMMAND} -D SRC=${CMAKE_SOURCE_DIR}/src/version.h.in
                    -D DST=${CMAKE_BINARY_DIR}/version.h
                    -D GIT_EXECUTABLE=${GIT_EXECUTABLE}
-                   -D VERSION=${TVREPLAY_VERSION}
+                   -D VERSION=${COUCHCLIP_VERSION}
                    -P ${CMAKE_SOURCE_DIR}/GenerateVersionHeader.cmake
 )
 

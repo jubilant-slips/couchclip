@@ -1,4 +1,4 @@
-# Reproducible cross-build for tv-replay (armv7 webOS).
+# Reproducible cross-build for couchclip (armv7 webOS).
 FROM ubuntu:24.04
 RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake git ca-certificates curl pkg-config file \

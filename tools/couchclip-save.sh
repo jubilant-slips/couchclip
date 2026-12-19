@@ -1,11 +1,11 @@
 #!/bin/sh
-# Save clips from the tv-replay rolling buffer, cut at the moment of the request.
+# Save clips from the couchclip rolling buffer, cut at the moment of the request.
 #
-#   tvreplay-save.sh freeze               Snapshot the buffer now; prints a snapshot id.
-#   tvreplay-save.sh export ID SECONDS    Write the last SECONDS before the freeze as MP4;
+#   couchclip-save.sh freeze               Snapshot the buffer now; prints a snapshot id.
+#   couchclip-save.sh export ID SECONDS    Write the last SECONDS before the freeze as MP4;
 #                                         prints the clip path and drops the snapshot.
-#   tvreplay-save.sh discard ID           Drop a snapshot (e.g. the user pressed Cancel).
-#   tvreplay-save.sh SECONDS              freeze + export in one go.
+#   couchclip-save.sh discard ID           Drop a snapshot (e.g. the user pressed Cancel).
+#   couchclip-save.sh SECONDS              freeze + export in one go.
 #
 # Freezing hard-links the segments (no copy, they survive the ring deleting
 # them) and records how many bytes the newest segment had, so a menu shown
@@ -18,14 +18,14 @@
 # Remux: uses ts2mp4.py next to this script when present (the TV's tsdemux does
 # not link to mp4mux), otherwise gst-launch.
 #
-# Environment: TVREPLAY_DIR (default /tmp/tvreplay), TVREPLAY_CLIPS (default
-# $TVREPLAY_DIR/clips), TVREPLAY_KEEP=1 (export keeps the snapshot, to cut another
+# Environment: COUCHCLIP_DIR (default /tmp/couchclip), COUCHCLIP_CLIPS (default
+# $COUCHCLIP_DIR/clips), COUCHCLIP_KEEP=1 (export keeps the snapshot, to cut another
 # length from it).
 set -eu
 
-DIR="${TVREPLAY_DIR:-/tmp/tvreplay}"
+DIR="${COUCHCLIP_DIR:-/tmp/couchclip}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-CLIPS="${TVREPLAY_CLIPS:-$DIR/clips}"
+CLIPS="${COUCHCLIP_CLIPS:-$DIR/clips}"
 
 die() { echo "$*" >&2; exit 1; }
 is_num() { case "$1" in ''|*[!0-9]*) return 1 ;; esac; }
@@ -94,7 +94,7 @@ export_clip() {
         die "remux failed, see $CLIPS/.last-remux-error.log"
     fi
     rm -f "$joined"
-    [ -n "${TVREPLAY_KEEP:-}" ] || rm -rf "$snap"
+    [ -n "${COUCHCLIP_KEEP:-}" ] || rm -rf "$snap"
     echo "$clip"
 }
 

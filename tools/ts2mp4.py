@@ -250,7 +250,7 @@ def track(number, handler, header, stbl, rate, length, total, volume=0, size=(0,
     minf = box(b"minf", header,
                box(b"dinf", full(b"dref", 0, u32(1), full(b"url ", 1))), stbl)
     mdia = box(b"mdia", full(b"mdhd", 0, u32(0, 0, rate, length, 0x55C40000)),
-               full(b"hdlr", 0, u32(0), handler, bytes(12), b"tv-replay\0"), minf)
+               full(b"hdlr", 0, u32(0), handler, bytes(12), b"couchclip\0"), minf)
     tkhd = full(b"tkhd", 3, u32(0, 0, number, 0, total, 0, 0, 0, volume << 16), matrix,
                 u32(size[0] << 16, size[1] << 16))
     return box(b"trak", tkhd, edits, mdia)

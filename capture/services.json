@@ -1,10 +1,10 @@
 {
-  "id": "org.tvreplay.app.service",
-  "description": "TV Replay recorder",
+  "id": "org.couchclip.app.service",
+  "description": "CouchClip recorder",
   "engine": "native",
   "executable": "hyperion-webos",
   "services": [{
-    "name": "org.tvreplay.app.service",
-    "description": "TV Replay recorder"
+    "name": "org.couchclip.app.service",
+    "description": "CouchClip recorder"
   }]
 }

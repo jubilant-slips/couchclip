@@ -1,5 +1,5 @@
 #!/bin/sh
-# Install TV Replay on a rooted TV with Homebrew Channel, or remove it:
+# Install CouchClip on a rooted TV with Homebrew Channel, or remove it:
 #   install-tv.sh TV_ADDRESS           Record only. PicCap has to be off.
 #   install-tv.sh TV_ADDRESS lights    Record, and feed your lights in PicCap's
 #                                      place, with the settings PicCap has now.
@@ -16,19 +16,19 @@ case "$#-$what" in 1-install|2-lights|2-remove|2-check|2-report) ;; *) sed -n '2
 here=$PWD
 cd "$(dirname "$0")"
 tv="root@$1"
-D=/media/developer/tvreplay
+D=/media/developer/couchclip
 if [ "$what" = check ]; then
     exec ssh "$tv" "sh -s check" < tv-report.sh
 elif [ "$what" = report ]; then
-    out="$here/tv-replay-report-$(date +%Y%m%d-%H%M%S).txt"
+    out="$here/couchclip-report-$(date +%Y%m%d-%H%M%S).txt"
     ssh "$tv" "sh -s report" < tv-report.sh > "$out" || { rm -f "$out"; echo "No report: could not run it on the TV" >&2; exit 1; }
     echo "Saved $out"
     echo "Read it before you post it: addresses and clip links are taken out, but check."
-    echo "Then add it to https://github.com/jubilant-slips/tv-replay/issues/new/choose"
+    echo "Then add it to https://github.com/jubilant-slips/couchclip/issues/new/choose"
     exit
 elif [ "$what" = remove ]; then
     exec ssh "$tv" "python3 $D/app/setup.py remove"
 fi
 [ -f engine/hyperion-webos ] || { echo "No recorder next to this script: run it from a package, see scripts/build.sh" >&2; exit 1; }
-COPYFILE_DISABLE=1 tar cf - app engine tvreplay-save.sh ts2mp4.py | ssh "$tv" \
+COPYFILE_DISABLE=1 tar cf - app engine couchclip-save.sh ts2mp4.py | ssh "$tv" \
     "mkdir -p $D/clips && rm -rf $D/engine && tar xf - -C $D && chown -R root:root $D/app $D/engine && python3 $D/app/setup.py $what"

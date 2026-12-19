@@ -1,261 +1,163 @@
-# tv-replay
+<h1 align="center"><img src="app/assets/icon130.png" width="72" alt=""><br>CouchClip</h1>
 
-Save the last 15 to 60 seconds of what is on a rooted LG webOS TV, like a
-console's share button. It works by itself, and can feed Hyperion or HyperHDR
-ambient lighting at the same time.
+<p align="center"><b>Did you see that?! Press a button, and send the last minute of your TV to family and friends.</b><br>
+A console-style share button for rooted LG TVs.</p>
 
-The TV allows only one capture client, so tv-replay is built on PicCap's
-capture engine ([hyperion-webos](https://github.com/webosbrew/hyperion-webos),
-MIT), and takes PicCap's place if you have lights. One capture feeds both:
+<p align="center"><img src="docs/media/demo.webp" width="900" alt="A goal on TV. A button on the remote brings up a small QR code. A phone scans it, picks 15 seconds and shares the clip to a family chat."></p>
 
-- **Ambient** (only with a Hyperion or HyperHDR server set): frames are scaled
-  down to the configured size and sent on, as PicCap does.
-- **Replay:** a separate, lower-priority thread blends video and UI at 720p and
-  pipes NV12 into a GStreamer child (`rvscale ! rvenc ! splitmuxsink`), which
-  keeps rolling 2 s MPEG-TS segments in `/tmp/tvreplay`. If replay falls behind
-  it repeats or drops replay frames; the capture thread never waits for it.
+<p align="center"><sub>The card on the TV and the phone page are the real ones. The match, the TV and the chat are drawn for this demo.</sub></p>
 
-`tools/tvreplay-save.sh 30` joins the newest segments and remuxes them to MP4
-without re-encoding.
+- **It is always ready.** Your TV remembers the last minute of whatever is on. You press *after* the good bit.
+- **Nothing to install on your phone.** Scan the code, pick 15 seconds, 30 seconds or a minute, and tap Share.
+- **It stays at home.** No account and no cloud. Clips go from your TV to your phone over your own Wi-Fi.
+- **It tidies up after itself.** The oldest clips make way for new ones, so your TV does not fill up.
+- **It works with ambient lights.** It can feed Hyperion or HyperHDR while it records.
 
-## Install
+> [!IMPORTANT]
+> **Do you use PicCap, Hyperion or HyperHDR for ambient lights?** Only one app at a time can capture an LG TV's
+> screen, so CouchClip has to take PicCap's place. It copies PicCap's settings and keeps your lights going. Install
+> it [with `lights`](#2-install-it), and do not open PicCap afterwards. [More about lights](docs/lights.md)
 
-You need a rooted TV with [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)
-and SSH access to it as root, and a TV with the `rvenc` encoder. Only the LG B4
-(OLED65B4AUA) has been tried, see [Tested TVs](#tested-tvs). Download a package from
-[Releases](https://github.com/jubilant-slips/tv-replay/releases), or build one (see
-[Build](#build)). Unpack it, and run the installer in it:
+## Will it work on my TV?
 
-```sh
-./install-tv.sh TV_ADDRESS          # only recording
-./install-tv.sh TV_ADDRESS lights   # recording and ambient lighting
-./install-tv.sh TV_ADDRESS remove
-```
+You need an LG TV that is [rooted](https://www.webosbrew.org/rooting/) and has
+[Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel), and a particular video encoder that only
+some LG TVs have. This is new, and **only one model has been tried so far**:
 
-To see first whether your TV has what it needs, without changing anything on it:
+| TV | webOS | Works? |
+| --- | --- | --- |
+| LG B4 (OLED65B4AUA, 2024) | 10.3.2 | ✅ Picture, sound and lights |
+| Yours? | | [Check it](#1-check-your-tv), then [tell us](https://github.com/jubilant-slips/couchclip/issues/new/choose) or [see what others found](https://github.com/jubilant-slips/couchclip/issues?q=is%3Aissue+%22TV%3A%22+in%3Atitle) |
+
+The encoder belongs to TVs with a Realtek chip, so expect a no on others. The check tells you without changing
+anything on the TV.
+
+Not tried yet: HDMI devices such as consoles, protected video, standby, and days of use.
+
+## Get started
+
+You need a computer with a terminal (Mac, Linux, or WSL on Windows), and SSH turned on in Homebrew Channel's settings.
+Would you rather have an AI agent do it with you? Point it at [AGENTS.md](AGENTS.md).
+
+### 1. Check your TV
+
+Download the package from [Releases](https://github.com/jubilant-slips/couchclip/releases), unpack it, and open a
+terminal in its folder. Replace `TV_ADDRESS` with your TV's IP address:
 
 ```sh
 ./install-tv.sh TV_ADDRESS check
 ```
 
-**If you use PicCap for lights**, choose `lights`. TV Replay copies PicCap's
-settings, turns PicCap off, and sends the same picture to the same Hyperion or
-HyperHDR server. PicCap stays installed with its settings. `remove` turns it back
-on, and so does the installer if the recorder does not start. Do not open PicCap
-meanwhile: that starts its capture, and the TV allows only one.
+### 2. Install it
 
-Without `lights`, the installer stops if PicCap is on.
+Pick one:
 
-Settings are in `/media/developer/tvreplay/config.json` on the TV, and survive
-updates. `address` and `port` are the Hyperion server's; without an `address` it
-only records. The other keys are in [Configuration](#configuration). Restart the
-TV after a change.
+```sh
+./install-tv.sh TV_ADDRESS          # you have no ambient lights
+```
 
-## Report a problem, or a TV
+```sh
+./install-tv.sh TV_ADDRESS lights   # you use PicCap for ambient lights
+```
+
+### 3. Pick a button
+
+Point a button of your remote at the **CouchClip** app, for example with
+[Glasshouse](https://github.com/rorygallagher2024/glasshouse).
+
+### 4. Turn on sound
+
+Clips are silent until you turn sound on, because the right sound device differs between models, and on some TVs the
+wrong one is a microphone. On the LG B4 the default is right. [How to turn it on](docs/reference.md#sound)
+
+## Using it
+
+**Press the button** when something good happened. A small card with a QR code comes up in the corner, and the last
+minute is saved. The card is never in the clip.
+
+<img src="docs/media/phone.png" width="260" align="right" alt="The phone page: the clip, a choice of 15 seconds, 30 seconds or 1 minute, Share, Download, and a list of recent clips with a bin next to each.">
+
+**Phone at hand?** Scan the code. Pick a length, then Share or Download.
+
+**No phone?** Press OK, or just leave it. The clip is saved, and waits for you in the list on your phone.
+
+**Keep the page.** Add it to your phone's home screen, and you can open your clips without a code.
+
+**The first time you share**, your phone warns that the connection is not private. Phones only allow sharing over
+HTTPS, and your TV makes its own certificate for that. Continue past the warning. The page also tells you how to get
+rid of it for good. Give your TV a fixed address in your router, or the warning comes back when the address changes.
+
+**On Firefox**, Share works by way of a download.
+
+<br clear="right">
+
+## Where do my clips go?
+
+| | Where | How long |
+| --- | --- | --- |
+| **The last minute**, always being recorded | The TV's memory, about 35 MB | Overwritten all the time, and gone when the TV restarts |
+| **Clips you save**, about 32 MB each | The TV's storage | Until you delete them, or they are the oldest and space is needed |
+| **Clips you share or download** | Your phone, or wherever you sent them | Up to you |
+
+**What is deleted by itself?** Clips may use up to half of the space they and the TV's free space make up together.
+Over that, saving a new clip deletes the oldest. On the TV this was made on, with 3.4 GB free, that is about 50 clips.
+There is no time limit, and no warning before a clip goes, so **download the ones you want to keep**.
+
+**Deleting them yourself:** tap the bin next to a clip on the phone page, or Delete all.
+
+**If the TV is nearly full** (under 200 MB left), the clip is not saved, and the TV tells you so.
+
+## Who can see them?
+
+Nothing is sent to us or anyone else, and only the TV itself can save a clip. Anyone on your home network who has
+opened one of your clips can see and delete all of them, so share the clip and not the link. Do not open the TV's
+ports 8095 or 8096 to the internet.
+
+Please share with care: what is on your TV usually belongs to someone, and a short clip to a family chat is not the
+same as posting it in public.
+
+## Something wrong?
+
+| The TV or phone says | Try this |
+| --- | --- |
+| **Nothing to save** | It has just started. Wait a minute and press again |
+| **PicCap is on** | Turn off PicCap and its autostart, then restart the TV. For lights, install with `lights` |
+| **The TV is out of space** | Delete clips on your phone, or remove an app |
+| **CouchClip is not running** | Restart the TV |
+| **Cannot reach the TV** | Is the TV on, and your phone on the same Wi-Fi? |
+| There is no sound | [Turn it on](docs/reference.md#sound) |
+
+Still stuck? Make a report **before you restart the TV**, because some logs do not survive that:
 
 ```sh
 ./install-tv.sh TV_ADDRESS report
 ```
 
-This saves `tv-replay-report-DATE.txt` in the folder you are in. Add it to a
-[new issue](https://github.com/jubilant-slips/tv-replay/issues/new/choose): there is
-a form for problems, and one to say that TV Replay works, or cannot work, on your
-model. It also runs when the installation failed. After a problem, make the report
-before you restart the TV, because some logs do not survive that.
+This saves a text file with your TV's model, CouchClip's settings and its logs. Drop it into a
+[new issue](https://github.com/jubilant-slips/couchclip/issues/new/choose). It leaves out your serial number, network
+addresses and clip links, but issues are public, so have a look through it first.
 
-The report has the model, firmware, GStreamer plugins, sound devices, and TV Replay's
-settings, status and logs. It leaves out the serial number, network addresses, the
-links to your clips, and what other apps log. Issues are public, so read it before you
-post it.
-
-## Tested TVs
-
-| Model | webOS | Firmware | Chip | Result |
-| --- | --- | --- | --- | --- |
-| LG OLED65B4AUA (B4, 2024) | 10.3.2 | 33.31.75 | Realtek RTD2885P | Works: 720p30 with sound, with and without lights. See [Status](#status) for what was not tried |
-
-The encoder that TV Replay uses, `rvenc`, is Realtek's, so expect TVs with another
-chip to be refused by the installer. `check` tells. Others have written about their TV in
-[issues that start with "TV:"](https://github.com/jubilant-slips/tv-replay/issues?q=is%3Aissue+%22TV%3A%22+in%3Atitle);
-add yours, whether it works or not.
-
-## Layout
-
-| Path | What |
-| --- | --- |
-| `capture/` | hyperion-webos fork; replay code in `unicapture/replay.c` |
-| `app/` | The card on the TV, the clip server and the phone page |
-| `tools/install-tv.sh` | Install or remove a package on a TV; `app/setup.py` is its half on the TV |
-| `tools/tv-report.sh` | What `check` and `report` run on the TV. It only reads |
-| `tools/tvreplay-save.sh` | Save the last N seconds as MP4 |
-| `tools/replay-config.example.json` | The replay settings, with their defaults |
-| `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
-| `tests/app_test.py`, `tests/setup_test.py`, `tests/report_test.py` | Tests of the clip server, the installer and the report (need Docker) |
-| `tests/log_test.c` | Host test of the recorder's own log |
-| `tests/capture_test.c` | Host test of the capture loop, with and without lights |
-| `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |
-| `docs/findings.md` | What was measured on the TV, and how its hardware behaves |
-| `tests/run.sh` | All host tests, including sound and picture sync (needs Docker) |
-
-## Save button
-
-The installer adds the TV Replay app, the recorder as its service, and a clip
-server that starts both at boot from `/var/lib/webosbrew/init.d/70-tvreplay`. Point a remote button at the app, for
-example with [Glasshouse](https://github.com/rorygallagher2024/glasshouse)
-(Remote, then the button, then TV Replay).
-
-Pressing the button saves the last minute and shows a small card with a QR code
-in the top right corner. The buffer is held before the card is drawn, so the card
-is not in the clip.
-
-- **With a phone:** scan the code. The card closes, and the phone shows the last 15
-  seconds, which can be changed to 30 seconds or the whole minute and shared or
-  downloaded.
-- **Without one:** the clip is saved anyway. OK, or any other button, puts the card
-  away, and it goes by itself after 15 seconds.
-
-The phone page also lists the earlier clips, to watch, download or delete one, or
-to delete all of them. Add it to the home screen to open it without a code.
-
-The TV keeps the whole minute, about 32 MB, in `/media/developer/tvreplay/clips`,
-and cuts the shorter lengths as it sends them (`app/mp4cut.py`). Clips may take half
-of the space they and the free space make up together, so the TV always keeps at
-least as much free as they use. Over that, saving one deletes the oldest, so download
-the ones worth keeping. `TVREPLAY_MAX_MB`, set in `app/run.sh`, sets a fixed limit
-instead.
-
-**Share** opens the phone's share sheet with the clip, to send it in a message or
-save it to Photos. Phones only allow that over HTTPS, so the server has the same pages
-on port 8096, with a certificate the TV makes for itself (it needs the TV's
-`openssl`). The first time, the phone warns about that certificate. Pass the warning,
-or follow "Never show this warning" on the page to install it. After that the page
-moves to HTTPS by itself, and Share takes one tap, or two if the clip is slow to
-arrive. The certificate is only valid for the TV's address and its signing key is
-thrown away, so give the TV a fixed address in your router: a new address, or a new
-certificate after about two years, means accepting it again.
-
-Firefox for Android does not let a page share files, so there Share downloads the clip
-and says how to send it from Firefox's list of downloads (version 138 or later). That
-needs no certificate. Firefox on a computer can only download.
-
-Starting the app takes the TV two to four seconds, so the server keeps it loaded
-without a window (`"preload": "full"`) and the button only has to show it.
-
-The server listens on ports 8095 and 8096. Only the app on the TV can save. Any phone that has
-opened a clip gets the link to all of them and can delete them; the links hold random
-tokens, and delete `clips/.key` and restart the TV to make a new one. Port 8095 is
-plain HTTP, and neither port is meant for the internet, so do not forward them. Clips with AC-3 sound (see below) are silent in
-Chrome; the phone page says so.
-
-## Configuration
-
-The installer sets `"replay": true` and `"autostart": true`. Other keys, with defaults:
-`replay-width` 1280, `replay-height` 720, `replay-fps` 30, `replay-bitrate`
-4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
-3 (refresh the UI layer every N frames), `replay-dir` `/tmp/tvreplay`,
-`replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
-`gst-launch` override).
-
-The `rvenc` encoder on the B4 refuses anything above 1280x720 at 30 fps. Measured
-next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
-
-| Mode | Blending (UI over video) | Encoder |
-| --- | --- | --- |
-| 720p30 | 28 fps, 16 ms per frame | works; 42.5 fps at most on its own |
-| 720p60 | 54 fps, 13 ms | refused |
-| 1080p30 | 26 fps, 28 ms | refused |
-| 1080p60 | 15 fps, 30 ms | refused |
-
-With real video, sound and the lights on, 720p30 ran at 30 fps and kept the TV
-about 60% busy. Reading frames out of graphics memory is the expensive part: a
-720p UI grab takes 7 ms plus 13 ms to copy, so it is done every third frame and
-the copy is spread over those three frames. Video costs under 1 ms per frame.
-
-The TV's driver delivers every Nth frame and works N out only when capture
-starts. Started on a 60 fps video, it then captured a 30 fps one at 15 fps, for
-the lights as well. So the engine compares the rate it gets with the rate of the
-video playing, and restarts the capture when they do not fit
-(`unicapture/rate_check.c`), about 2.5 seconds after such a change. The lights
-keep their last colours for that moment. This runs only with `libvtcapture`.
-
-The engine can only open `libvtcapture` when it runs as an installed service that
-Homebrew Channel has elevated; from `/tmp`, for example, it cannot capture the
-video layer.
-
-### Sound
-
-Off by default. `"replay-audio": true` records the TV's sound as 48 kHz stereo
-AAC. The TV's GStreamer has no AAC encoder, so the engine uses the TV's
-`libavcodec.so.59` (`unicapture/replay_aac.c`). A TV without that version, or
-`"replay-audio-codec": "ac3"`, records AC-3 instead, which Chrome does not play.
-`replay-audio-device` is the ALSA
-capture device, default `hw:0,10`, which carries the TV's sound on the B4. Other
-models differ, and some capture devices are microphones, so check before turning
-it on. `replay-audio-delay-ms` (default 0) moves the sound later, or earlier if
-negative. The device takes one user at a time, so it may conflict with Bluetooth
-audio; the clip has silence while it is unavailable.
-
-If the encoder has to restart, the buffer starts over.
-
-## Build
-
-With Docker, this makes `dist/tv-replay-VERSION.tar.gz`, ready to install:
+## Removing it
 
 ```sh
-docker build --platform linux/amd64 -t tv-replay-build docker
-docker run --rm --platform linux/amd64 -v "$PWD:/work" tv-replay-build
+./install-tv.sh TV_ADDRESS remove
 ```
 
-`-e PICCAP=ON` builds only the engine, under PicCap's service name, to replace the
-one inside PicCap by hand.
+This turns PicCap back on if CouchClip had turned it off. Your saved clips stay on the TV, so use Delete all on your
+phone first if you do not want them.
 
-Without Docker, it uses the same pinned toolchain as upstream hyperion-webos CI:
+## More
 
-```sh
-curl -LO https://github.com/openlgtv/buildroot-nc4/releases/download/webos-b17b4cc/arm-webos-linux-gnueabi_sdk-buildroot.tar.gz
-echo "1f69af43caac4b6898d8f0323c975be60af04abdd1e1c144773072b28c961c20  arm-webos-linux-gnueabi_sdk-buildroot.tar.gz" | sha256sum -c -
-tar xf arm-webos-linux-gnueabi_sdk-buildroot.tar.gz -C /opt
-/opt/arm-webos-linux-gnueabi_sdk-buildroot/relocate-sdk.sh
-export PATH=/opt/arm-webos-linux-gnueabi_sdk-buildroot/bin:$PATH
-cmake -S capture -B build -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_TOOLCHAIN_FILE=/opt/arm-webos-linux-gnueabi_sdk-buildroot/share/buildroot/toolchainfile.cmake
-cmake --build build -j
-```
+- [Ambient lights](docs/lights.md): moving from PicCap, Hyperion or HyperHDR, and HDR colours
+- [Reference](docs/reference.md): all settings, how it works, building it, and what was measured
+- [AGENTS.md](AGENTS.md): for AI agents that help you install, fix or change it
+- [Contributing](CONTRIBUTING.md): telling us how your TV does helps the most
 
-Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
+## Thanks
 
-## Status
+CouchClip is built on [hyperion-webos](https://github.com/webosbrew/hyperion-webos), the capture engine in PicCap, and
+would not exist without it or the [webOS Brew](https://www.webosbrew.org) community. The QR code drawing is from
+[Glasshouse](https://github.com/rorygallagher2024/glasshouse).
 
-Prototype. The standalone package, installed with `lights` on the TV below, captured
-video and UI, fed HyperHDR and saved a clip with sound, in a run of a few minutes.
-After a reboot the lights came on and the save button worked. Installing without
-`lights` recorded and saved a clip, and `remove` turned PicCap back on. Not tried
-yet: runs of hours, standby, and HDMI sources.
-
-With the engine inside PicCap, it worked on an LG OLED65B4AUA, webOS 10.3.2,
-firmware 33.31.75: 720p30 with sound, next to HyperHDR. With made-up
-flashes and beeps (`tests/replay_av_test.c`, `REAL_ENCODER=1`) the TV's recorder
-puts the sound within about 10 ms of the picture. Not checked yet: long runs, HDMI
-and protected sources, Bluetooth sound, and the offset with real video, which adds
-the TV's own capture delays.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md).
-
-## License
-
-[MIT](LICENSE). It includes or is built with other people's work, which keeps its
-own license:
-
-| What | License |
-| --- | --- |
-| `capture/`, from [hyperion-webos](https://github.com/webosbrew/hyperion-webos) | [MIT](capture/LICENSE), webOS Brew |
-| `capture/tv-native-apis/` | [Unlicense](capture/tv-native-apis/LICENSE) |
-| `app/qr.js`, from [Glasshouse](https://github.com/rorygallagher2024/glasshouse) | MIT, Rory Gallagher, in the file |
-| `capture/third_party/ffmpeg-5.0/`, headers only | [LGPL 2.1](capture/third_party/ffmpeg-5.0/COPYING.LGPLv2.1), FFmpeg |
-| [libyuv](https://github.com/lemenkov/libyuv), in the built recorder | [BSD](licenses/libyuv.txt) |
-| [flatcc](https://github.com/dvidelabs/flatcc), in the built recorder | [Apache 2.0](licenses/flatcc.txt) |
-
-Packages carry the licenses of what is in the recorder in `licenses/`. FFmpeg itself
-is not included: the recorder uses the TV's copy.
+[MIT licensed](LICENSE), and it includes [other people's work](docs/reference.md#licenses). This is a hobby project,
+not made or supported by LG. Rooting and changing your TV is at your own risk.

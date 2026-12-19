@@ -1,21 +1,21 @@
 #!/bin/sh
-# Runs on the TV: describes it and TV Replay for a problem report.
-#   install-tv.sh TV_ADDRESS check     What the TV has of what TV Replay needs
+# Runs on the TV: describes it and CouchClip for a problem report.
+#   install-tv.sh TV_ADDRESS check     What the TV has of what CouchClip needs
 #   install-tv.sh TV_ADDRESS report    The same, with settings, status and logs
 #
-# It only reads. Nothing is installed, started or captured, and TV Replay does not
+# It only reads. Nothing is installed, started or captured, and CouchClip does not
 # have to be installed. Plain sh, because a TV without python3 should get an answer too.
 #
-# Reports are posted in public: values are picked by name, only TV Replay's own log
+# Reports are posted in public: values are picked by name, only CouchClip's own log
 # lines are copied, and hide() is the second line of defence. Keep it that way.
 
-R="${TVREPLAY_TEST_ROOT:-}"  # tests: a made-up TV in this folder
-D=$R/media/developer/tvreplay
+R="${COUCHCLIP_TEST_ROOT:-}"  # tests: a made-up TV in this folder
+D=$R/media/developer/couchclip
 SERVICES=$R/media/developer/apps/usr/palm/services
-OURS=$SERVICES/org.tvreplay.app.service
+OURS=$SERVICES/org.couchclip.app.service
 PICCAP=$SERVICES/org.webosbrew.piccap.service
 INIT=$R/var/lib/webosbrew/init.d
-RING=$R/tmp/tvreplay
+RING=$R/tmp/couchclip
 LOG=$R/var/log
 missing=""
 
@@ -38,7 +38,7 @@ library() { ls "$R"/usr/lib/"$1"* "$R"/lib/"$1"* 2> /dev/null | sed 's|.*/||' | 
 # The second element does not exist, so gst-launch stops before it runs anything.
 # It names the first one instead if that is what is missing.
 element() {
-    ! LC_ALL=C gst-launch-1.0 "$1" ! tvreplay_no_such_element 2>&1 | grep -q "no element \"$1\""
+    ! LC_ALL=C gst-launch-1.0 "$1" ! couchclip_no_such_element 2>&1 | grep -q "no element \"$1\""
 }
 
 tv() {
@@ -54,7 +54,7 @@ tv() {
 }
 
 needs() {
-    head_ "What TV Replay needs"
+    head_ "What CouchClip needs"
     root=$(yes_no test "$(id -u)" = 0)
     line root "$root"
     [ "$root" = yes ] || need "root access"
@@ -105,10 +105,10 @@ hardware() {
 }
 
 installed() {
-    head_ "TV Replay"
+    head_ "CouchClip"
     line version "$(cat "$D/app/version.txt" 2> /dev/null || echo unknown)"
-    line app "$(yes_no test -d "$R/media/developer/apps/usr/palm/applications/org.tvreplay.app")"
-    line "starts with TV" "$(yes_no test -e "$INIT/70-tvreplay")"
+    line app "$(yes_no test -d "$R/media/developer/apps/usr/palm/applications/org.couchclip.app")"
+    line "starts with TV" "$(yes_no test -e "$INIT/70-couchclip")"
     line "clip server" "$(yes_no pgrep -f "$D/app/server.py")"
     if runs_from "$OURS"; then
         line recorder running
@@ -203,9 +203,9 @@ logs() {
 verdict() {
     head_ Result
     if [ -n "$missing" ]; then
-        echo "TV Replay cannot record on this TV. It does not have:$missing"
+        echo "CouchClip cannot record on this TV. It does not have:$missing"
     else
-        echo "This TV has the parts TV Replay needs. Only installing it shows whether they work."
+        echo "This TV has the parts CouchClip needs. Only installing it shows whether they work."
         case "$piccap" in running | starts*) echo "PicCap is on: install with \"lights\", or turn PicCap off first." ;; esac
     fi
 }
@@ -233,7 +233,7 @@ $(literal "$(uname -n)")" |
 }
 
 main() {
-    echo "TV Replay $1, $(date -u +%Y-%m-%dT%H:%MZ)"
+    echo "CouchClip $1, $(date -u +%Y-%m-%dT%H:%MZ)"
     tv
     needs
     [ "$1" = check ] || { hardware; installed; logs; }

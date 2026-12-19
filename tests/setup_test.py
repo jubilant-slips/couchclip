@@ -15,11 +15,11 @@ import setup  # noqa: E402
 
 T = tempfile.mkdtemp()
 BIN = T + "/bin"
-setup.ROOT, setup.HERE = T + "/tvreplay", T + "/tvreplay/app"
+setup.ROOT, setup.HERE = T + "/couchclip", T + "/couchclip/app"
 setup.ENGINE, setup.CONFIG = setup.ROOT + "/engine", setup.ROOT + "/config.json"
 setup.PICCAP_OFF = setup.ROOT + "/piccap-off"
 setup.INSTALL_ERROR = setup.ROOT + "/install-error.txt"
-setup.HOOK = T + "/init.d/70-tvreplay"
+setup.HOOK = T + "/init.d/70-couchclip"
 setup.APPS, setup.SERVICES = T + "/applications/", T + "/services/"
 setup.ELEVATE = T + "/elevate-service"
 setup.PICCAP = setup.SERVICES + "org.webosbrew.piccap.service"

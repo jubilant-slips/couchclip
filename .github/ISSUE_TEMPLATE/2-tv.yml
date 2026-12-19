@@ -1,5 +1,5 @@
 name: My TV works, or cannot work
-description: Tell others how TV Replay does on your model
+description: Tell others how CouchClip does on your model
 title: "TV: "
 body:
   - type: markdown

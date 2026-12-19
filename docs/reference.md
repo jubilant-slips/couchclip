@@ -1,0 +1,240 @@
+# Reference
+
+The details behind the [README](../README.md). What was measured on the TV is in
+[findings.md](findings.md).
+
+- [How it works](#how-it-works)
+- [The button, the card and the phone page](#the-button-the-card-and-the-phone-page)
+- [Settings](#settings)
+- [Sound](#sound)
+- [Tested TVs](#tested-tvs)
+- [Status](#status)
+- [Build](#build)
+- [Layout](#layout)
+- [Licenses](#licenses)
+
+## How it works
+
+The TV allows only one capture client, so couchclip is built on PicCap's
+capture engine ([hyperion-webos](https://github.com/webosbrew/hyperion-webos),
+MIT), and takes PicCap's place if you have lights. One capture feeds both:
+
+- **Ambient** (only with a Hyperion or HyperHDR server set): frames are scaled
+  down to the configured size and sent on, as PicCap does.
+- **Replay:** a separate, lower-priority thread blends video and UI at 720p and
+  pipes NV12 into a GStreamer child (`rvscale ! rvenc ! splitmuxsink`), which
+  keeps rolling 2 s MPEG-TS segments in `/tmp/couchclip`. If replay falls behind
+  it repeats or drops replay frames; the capture thread never waits for it.
+
+`tools/couchclip-save.sh 30` joins the newest segments and remuxes them to MP4
+without re-encoding.
+
+## The button, the card and the phone page
+
+The installer adds the CouchClip app, the recorder as its service, and a clip
+server that starts both at boot from `/var/lib/webosbrew/init.d/70-couchclip`. Point a remote button at the app, for
+example with [Glasshouse](https://github.com/rorygallagher2024/glasshouse)
+(Remote, then the button, then CouchClip).
+
+Pressing the button saves the last minute and shows a small card with a QR code
+in the top right corner. The buffer is held before the card is drawn, so the card
+is not in the clip.
+
+- **With a phone:** scan the code. The card closes, and the phone shows the last 15
+  seconds, which can be changed to 30 seconds or the whole minute and shared or
+  downloaded.
+- **Without one:** the clip is saved anyway. OK, or any other button, puts the card
+  away, and it goes by itself after 15 seconds.
+
+The phone page also lists the earlier clips, to watch, download or delete one, or
+to delete all of them. Add it to the home screen to open it without a code.
+
+The TV keeps the whole minute, about 32 MB, in `/media/developer/couchclip/clips`,
+and cuts the shorter lengths as it sends them (`app/mp4cut.py`). Clips may take half
+of the space they and the free space make up together, so the TV always keeps at
+least as much free as they use. Over that, saving one deletes the oldest, so download
+the ones worth keeping. `COUCHCLIP_MAX_MB`, set in `app/run.sh`, sets a fixed limit
+instead.
+
+**Share** opens the phone's share sheet with the clip, to send it in a message or
+save it to Photos. Phones only allow that over HTTPS, so the server has the same pages
+on port 8096, with a certificate the TV makes for itself (it needs the TV's
+`openssl`). The first time, the phone warns about that certificate. Pass the warning,
+or follow "Never show this warning" on the page to install it. After that the page
+moves to HTTPS by itself, and Share takes one tap, or two if the clip is slow to
+arrive. The certificate is only valid for the TV's address and its signing key is
+thrown away, so give the TV a fixed address in your router: a new address, or a new
+certificate after about two years, means accepting it again.
+
+Firefox for Android does not let a page share files, so there Share downloads the clip
+and says how to send it from Firefox's list of downloads (version 138 or later). That
+needs no certificate. Firefox on a computer can only download.
+
+Starting the app takes the TV two to four seconds, so the server keeps it loaded
+without a window (`"preload": "full"`) and the button only has to show it.
+
+The server listens on ports 8095 and 8096. Only the app on the TV can save. Any phone that has
+opened a clip gets the link to all of them and can delete them; the links hold random
+tokens, and delete `clips/.key` and restart the TV to make a new one. Port 8095 is
+plain HTTP, and neither port is meant for the internet, so do not forward them. Clips with AC-3 sound (see [Sound](#sound)) are silent in
+Chrome; the phone page says so.
+
+## Settings
+
+Settings are in `/media/developer/couchclip/config.json` on the TV, and survive updates. Restart
+the TV after a change. `address` and `port` are the [lighting server](lights.md)'s; without an
+`address` it only records.
+
+The installer sets `"replay": true` and `"autostart": true`. Other keys, with defaults:
+`replay-width` 1280, `replay-height` 720, `replay-fps` 30, `replay-bitrate`
+4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
+3 (refresh the UI layer every N frames), `replay-dir` `/tmp/couchclip`,
+`replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
+`gst-launch` override).
+
+The `rvenc` encoder on the B4 refuses anything above 1280x720 at 30 fps. Measured
+next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
+
+| Mode | Blending (UI over video) | Encoder |
+| --- | --- | --- |
+| 720p30 | 28 fps, 16 ms per frame | works; 42.5 fps at most on its own |
+| 720p60 | 54 fps, 13 ms | refused |
+| 1080p30 | 26 fps, 28 ms | refused |
+| 1080p60 | 15 fps, 30 ms | refused |
+
+With real video, sound and the lights on, 720p30 ran at 30 fps and kept the TV
+about 60% busy. Reading frames out of graphics memory is the expensive part: a
+720p UI grab takes 7 ms plus 13 ms to copy, so it is done every third frame and
+the copy is spread over those three frames. Video costs under 1 ms per frame.
+
+The TV's driver delivers every Nth frame and works N out only when capture
+starts. Started on a 60 fps video, it then captured a 30 fps one at 15 fps, for
+the lights as well. So the engine compares the rate it gets with the rate of the
+video playing, and restarts the capture when they do not fit
+(`unicapture/rate_check.c`), about 2.5 seconds after such a change. The lights
+keep their last colours for that moment. This runs only with `libvtcapture`.
+
+The engine can only open `libvtcapture` when it runs as an installed service that
+Homebrew Channel has elevated; from `/tmp`, for example, it cannot capture the
+video layer.
+
+## Sound
+
+Off by default. On an LG B4, this turns it on. Then restart the TV:
+
+```sh
+ssh root@TV_ADDRESS python3 - <<'EOF'
+import json
+path = "/media/developer/couchclip/config.json"
+with open(path) as f:
+    config = json.load(f)
+config["replay-audio"] = True
+with open(path, "w") as f:
+    json.dump(config, f, indent=2)
+EOF
+```
+
+On another model, first find out which device carries the TV's sound, and set
+`replay-audio-device` as well. `install-tv.sh TV_ADDRESS report` lists the devices. Some
+are microphones, so listen to a first clip before you share any.
+
+`"replay-audio": true` records the TV's sound as 48 kHz stereo
+AAC. The TV's GStreamer has no AAC encoder, so the engine uses the TV's
+`libavcodec.so.59` (`unicapture/replay_aac.c`). A TV without that version, or
+`"replay-audio-codec": "ac3"`, records AC-3 instead, which Chrome does not play.
+`replay-audio-device` is the ALSA
+capture device, default `hw:0,10`, which carries the TV's sound on the B4. Other
+models differ, and some capture devices are microphones, so check before turning
+it on. `replay-audio-delay-ms` (default 0) moves the sound later, or earlier if
+negative. The device takes one user at a time, so it may conflict with Bluetooth
+audio; the clip has silence while it is unavailable.
+
+If the encoder has to restart, the buffer starts over.
+
+## Tested TVs
+
+| Model | webOS | Firmware | Chip | Result |
+| --- | --- | --- | --- | --- |
+| LG OLED65B4AUA (B4, 2024) | 10.3.2 | 33.31.75 | Realtek RTD2885P | Works: 720p30 with sound, with and without lights. See [Status](#status) for what was not tried |
+
+The encoder that CouchClip uses, `rvenc`, is Realtek's, so expect TVs with another
+chip to be refused by the installer. `check` tells. Others have written about their TV in
+[issues that start with "TV:"](https://github.com/jubilant-slips/couchclip/issues?q=is%3Aissue+%22TV%3A%22+in%3Atitle);
+add yours, whether it works or not.
+
+## Status
+
+Prototype. The standalone package, installed with `lights` on the TV below, captured
+video and UI, fed HyperHDR and saved a clip with sound, in a run of a few minutes.
+After a reboot the lights came on and the save button worked. Installing without
+`lights` recorded and saved a clip, and `remove` turned PicCap back on. Not tried
+yet: runs of hours, standby, and HDMI sources.
+
+With the engine inside PicCap, it worked on an LG OLED65B4AUA, webOS 10.3.2,
+firmware 33.31.75: 720p30 with sound, next to HyperHDR. With made-up
+flashes and beeps (`tests/replay_av_test.c`, `REAL_ENCODER=1`) the TV's recorder
+puts the sound within about 10 ms of the picture. Not checked yet: long runs, HDMI
+and protected sources, Bluetooth sound, and the offset with real video, which adds
+the TV's own capture delays.
+
+## Build
+
+With Docker, this makes `dist/couchclip-VERSION.tar.gz`, ready to install:
+
+```sh
+docker build --platform linux/amd64 -t couchclip-build docker
+docker run --rm --platform linux/amd64 -v "$PWD:/work" couchclip-build
+```
+
+`-e PICCAP=ON` builds only the engine, under PicCap's service name, to replace the
+one inside PicCap by hand.
+
+Without Docker, it uses the same pinned toolchain as upstream hyperion-webos CI:
+
+```sh
+curl -LO https://github.com/openlgtv/buildroot-nc4/releases/download/webos-b17b4cc/arm-webos-linux-gnueabi_sdk-buildroot.tar.gz
+echo "1f69af43caac4b6898d8f0323c975be60af04abdd1e1c144773072b28c961c20  arm-webos-linux-gnueabi_sdk-buildroot.tar.gz" | sha256sum -c -
+tar xf arm-webos-linux-gnueabi_sdk-buildroot.tar.gz -C /opt
+/opt/arm-webos-linux-gnueabi_sdk-buildroot/relocate-sdk.sh
+export PATH=/opt/arm-webos-linux-gnueabi_sdk-buildroot/bin:$PATH
+cmake -S capture -B build -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_TOOLCHAIN_FILE=/opt/arm-webos-linux-gnueabi_sdk-buildroot/share/buildroot/toolchainfile.cmake
+cmake --build build -j
+```
+
+Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `capture/` | hyperion-webos fork; replay code in `unicapture/replay.c` |
+| `app/` | The card on the TV, the clip server and the phone page |
+| `tools/install-tv.sh` | Install or remove a package on a TV; `app/setup.py` is its half on the TV |
+| `tools/tv-report.sh` | What `check` and `report` run on the TV. It only reads |
+| `tools/couchclip-save.sh` | Save the last N seconds as MP4 |
+| `tools/replay-config.example.json` | The replay settings, with their defaults |
+| `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
+| `tests/app_test.py`, `tests/setup_test.py`, `tests/report_test.py` | Tests of the clip server, the installer and the report (need Docker) |
+| `tests/log_test.c` | Host test of the recorder's own log |
+| `tests/capture_test.c` | Host test of the capture loop, with and without lights |
+| `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |
+| `docs/findings.md` | What was measured on the TV, and how its hardware behaves |
+| `tests/run.sh` | All host tests, including sound and picture sync (needs Docker) |
+
+## Licenses
+
+[MIT](../LICENSE). It includes or is built with other people's work, which keeps its
+own license:
+
+| What | License |
+| --- | --- |
+| `capture/`, from [hyperion-webos](https://github.com/webosbrew/hyperion-webos) | [MIT](../capture/LICENSE), webOS Brew |
+| `capture/tv-native-apis/` | [Unlicense](../capture/tv-native-apis/LICENSE) |
+| `app/qr.js`, from [Glasshouse](https://github.com/rorygallagher2024/glasshouse) | MIT, Rory Gallagher, in the file |
+| `capture/third_party/ffmpeg-5.0/`, headers only | [LGPL 2.1](../capture/third_party/ffmpeg-5.0/COPYING.LGPLv2.1), FFmpeg |
+| [libyuv](https://github.com/lemenkov/libyuv), in the built recorder | [BSD](../licenses/libyuv.txt) |
+| [flatcc](https://github.com/dvidelabs/flatcc), in the built recorder | [Apache 2.0](../licenses/flatcc.txt) |
+
+Packages carry the licenses of what is in the recorder in `licenses/`. FFmpeg itself
+is not included: the recorder uses the TV's copy.

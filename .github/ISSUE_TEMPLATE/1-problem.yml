@@ -1,5 +1,5 @@
 name: Something does not work
-description: TV Replay does not install, record, save a clip, or drive your lights as it should
+description: CouchClip does not install, record, save a clip, or drive your lights as it should
 labels: [bug]
 body:
   - type: dropdown

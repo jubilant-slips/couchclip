@@ -18,15 +18,15 @@ import traceback
 import urllib.error
 import urllib.request
 
-ROOT = "/media/developer/tvreplay"
+ROOT = "/media/developer/couchclip"
 HERE = ROOT + "/app"
-HOOK = "/var/lib/webosbrew/init.d/70-tvreplay"
+HOOK = "/var/lib/webosbrew/init.d/70-couchclip"
 APPS = "/media/developer/apps/usr/palm/applications/"
 SERVICES = "/media/developer/apps/usr/palm/services/"
-SERVICE = "org.tvreplay.app.service"
+SERVICE = "org.couchclip.app.service"
 ENGINE = ROOT + "/engine"
 CONFIG = ROOT + "/config.json"
-RING = "/tmp/tvreplay"
+RING = "/tmp/couchclip"
 ELEVATE = SERVICES + "org.webosbrew.hbchannel.service/elevate-service"
 PICCAP = SERVICES + "org.webosbrew.piccap.service"
 PICCAP_BOOT = "/var/lib/webosbrew/init.d/piccapautostart"
@@ -110,7 +110,7 @@ def package(info):
     files.append(("./usr/palm/packages/%s/packageinfo.json" % app,
                   json.dumps({"id": app, "version": ver, "app": app, "loc_name": info["title"],
                               "vendor": info["vendor"], "services": [SERVICE]}).encode()))
-    control = "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: tv-replay\nDescription: %s\n" % (
+    control = "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: couchclip\nDescription: %s\n" % (
         app, ver, info["title"])
     out = b"!<arch>\n"
     for name, data in (("debian-binary", b"2.0\n"), ("control.tar.gz", tar_gz([("./control", control.encode())])),
@@ -141,12 +141,12 @@ def check_tv(lights):
     except OSError as e:
         out = "no element: %s" % e
     if "no element" in out:
-        sys.exit("this TV does not have the video encoder that TV Replay uses (rvenc)")
+        sys.exit("this TV does not have the video encoder that CouchClip uses (rvenc)")
     if lights and not os.path.exists(PICCAP + "/config.json") and not os.path.exists(CONFIG):
         sys.exit("no PicCap settings found to take over the lights with")
     if not lights and (piccap_running() or os.path.lexists(PICCAP_BOOT)):
         sys.exit("PicCap is on, and the TV lets only one app capture the screen. Either:\n"
-                 "  - install with \"lights\": TV Replay then feeds your lights in PicCap's place, or\n"
+                 "  - install with \"lights\": CouchClip then feeds your lights in PicCap's place, or\n"
                  "  - turn off PicCap and its autostart first, and do without the lights.")
 
 
