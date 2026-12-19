@@ -13,6 +13,11 @@ add_subdirectory(fbs)
 
 add_compile_options(${_cflags_list} -Wall -Wextra -Wpedantic -Werror -DSECURITY_COMPATIBILITY)
 
+option(PICCAP "Run under PicCap's service name, to replace the engine inside PicCap" OFF)
+if(PICCAP)
+    add_definitions(-DTVREPLAY_PICCAP)
+endif()
+
 find_package(PkgConfig REQUIRED)
 
 # ---

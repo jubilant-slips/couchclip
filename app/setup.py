@@ -1,10 +1,15 @@
 #!/usr/bin/env python3
-"""Runs on the TV: setup.py install | remove. See tools/install-tv.sh."""
+"""Runs on the TV: setup.py install | lights | remove. See tools/install-tv.sh.
+
+The app and the recorder are installed as one package. The recorder is a service,
+and Homebrew Channel's elevate-service lets it run as root and capture the screen.
+"""
 import io
 import json
 import os
 import select
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -16,6 +21,15 @@ ROOT = "/media/developer/tvreplay"
 HERE = ROOT + "/app"
 HOOK = "/var/lib/webosbrew/init.d/70-tvreplay"
 APPS = "/media/developer/apps/usr/palm/applications/"
+SERVICES = "/media/developer/apps/usr/palm/services/"
+SERVICE = "org.tvreplay.app.service"
+ENGINE = ROOT + "/engine"
+CONFIG = ROOT + "/config.json"
+RING = "/tmp/tvreplay"
+ELEVATE = SERVICES + "org.webosbrew.hbchannel.service/elevate-service"
+PICCAP = SERVICES + "org.webosbrew.piccap.service"
+PICCAP_BOOT = "/var/lib/webosbrew/init.d/piccapautostart"
+PICCAP_OFF = ROOT + "/piccap-off"  # there while the lights are ours: remove puts PicCap back
 
 
 def luna(uri, params, until):
@@ -36,6 +50,35 @@ def luna(uri, params, until):
     return out.decode(errors="replace")
 
 
+def running(folder):
+    """Processes whose program is in this folder."""
+    found = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if os.readlink("/proc/%s/exe" % pid).startswith(folder + "/"):
+                found.append(int(pid))
+        except OSError:
+            pass
+    return found
+
+
+def piccap_running():
+    return bool(running(PICCAP))
+
+
+def stop(folder):
+    for sig, tries in ((signal.SIGINT, 80), (signal.SIGKILL, 20)):
+        for pid in running(folder):
+            try:
+                os.kill(pid, sig)
+            except ProcessLookupError:
+                pass
+        for _ in range(tries):
+            if not running(folder):
+                return
+            time.sleep(0.1)
+
+
 def tar_gz(files):
     out = io.BytesIO()
     with tarfile.open(fileobj=out, mode="w:gz", format=tarfile.USTAR_FORMAT) as t:
@@ -50,7 +93,7 @@ def tar_gz(files):
                     d.type, d.mode = tarfile.DIRTYPE, 0o755
                     t.addfile(d)
             info = tarfile.TarInfo(name)
-            info.size, info.mode = len(data), 0o644
+            info.size, info.mode = len(data), 0o755 if data[:4] == b"\x7fELF" else 0o644
             t.addfile(info, io.BytesIO(data))
     return out.getvalue()
 
@@ -60,9 +103,11 @@ def package(info):
     read = lambda n: open(os.path.join(HERE, n), "rb").read()
     names = ["appinfo.json", "index.html", "qr.js", "assets/icon80.png", "assets/icon130.png"]
     files = [("./usr/palm/applications/%s/%s" % (app, n), read(n)) for n in names]
+    files += [("./usr/palm/services/%s/%s" % (SERVICE, n), open(os.path.join(ENGINE, n), "rb").read())
+              for n in sorted(os.listdir(ENGINE))]
     files.append(("./usr/palm/packages/%s/packageinfo.json" % app,
                   json.dumps({"id": app, "version": ver, "app": app, "loc_name": info["title"],
-                              "vendor": info["vendor"]}).encode()))
+                              "vendor": info["vendor"], "services": [SERVICE]}).encode()))
     control = "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: tv-replay\nDescription: %s\n" % (
         app, ver, info["title"])
     out = b"!<arch>\n"
@@ -82,8 +127,95 @@ def stop_server():
         time.sleep(0.1)
 
 
-def install():
+def check_tv(lights):
+    if not os.path.exists(ELEVATE):
+        sys.exit("Homebrew Channel is not installed: the recorder needs it to run as root")
+    try:
+        # Only whether the encoder is there: nothing is encoded.
+        out = subprocess.run(["gst-launch-1.0", "fakesrc", "num-buffers=1", "!", "fakesink", "rvenc"],
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15).stdout.decode(errors="replace")
+    except subprocess.TimeoutExpired:
+        out = ""
+    except OSError as e:
+        out = "no element: %s" % e
+    if "no element" in out:
+        sys.exit("this TV does not have the video encoder that TV Replay uses (rvenc)")
+    if lights and not os.path.exists(PICCAP + "/config.json") and not os.path.exists(CONFIG):
+        sys.exit("no PicCap settings found to take over the lights with")
+    if not lights and (piccap_running() or os.path.lexists(PICCAP_BOOT)):
+        sys.exit("PicCap is on, and the TV lets only one app capture the screen. Either:\n"
+                 "  - install with \"lights\": TV Replay then feeds your lights in PicCap's place, or\n"
+                 "  - turn off PicCap and its autostart first, and do without the lights.")
+
+
+def write_config(lights):
+    config = {}
+    if os.path.exists(CONFIG):
+        with open(CONFIG) as f:
+            config = json.load(f)
+    if lights and not config.get("address") and os.path.exists(PICCAP + "/config.json"):
+        with open(PICCAP + "/config.json") as f:
+            config = json.load(f)
+    config.update({"replay": True, "autostart": True})
+    with open(CONFIG + ".new", "w") as f:
+        json.dump(config, f, indent=2)
+    os.replace(CONFIG + ".new", CONFIG)
+
+
+def piccap_off():
+    """PicCap stays installed, with its settings. It only stops, and no longer starts by itself."""
+    was_on = piccap_running() or os.path.lexists(PICCAP_BOOT)
+    if was_on and not os.path.exists(PICCAP_OFF):
+        with open(PICCAP_OFF, "w") as f:
+            f.write(os.readlink(PICCAP_BOOT) if os.path.islink(PICCAP_BOOT) else "")
+    if os.path.lexists(PICCAP_BOOT):
+        os.remove(PICCAP_BOOT)
+    stop(PICCAP)
+
+
+def piccap_back():
+    if not os.path.exists(PICCAP_OFF):
+        return
+    with open(PICCAP_OFF) as f:
+        target = f.read()
+    if target and not os.path.lexists(PICCAP_BOOT):
+        os.symlink(target, PICCAP_BOOT)
+    os.remove(PICCAP_OFF)
+    if os.path.isdir(PICCAP):
+        luna("luna://org.webosbrew.piccap.service/status", {}, lambda s: s.rstrip().endswith("}"))
+        print("PicCap is back on")
+
+
+def engine_status():
+    out = luna("luna://%s/status" % SERVICE, {}, lambda s: s.rstrip().endswith("}"))
+    try:
+        return json.loads(out[out.index("{"):out.rindex("}") + 1])
+    except ValueError:
+        return {}
+
+
+def recording_since(start):
+    try:
+        return any(e.name.startswith("seg") and e.stat().st_mtime > start for e in os.scandir(RING))
+    except OSError:
+        return False
+
+
+def give_up(why):
+    """Leave things as they were: PicCap on if it was, and an earlier clip server too."""
+    stop(SERVICES + SERVICE)
+    piccap_back()
+    if os.path.exists(HOOK):
+        subprocess.run(["sh", HOOK])
+    sys.exit(why)
+
+
+def install(lights=False):
+    check_tv(lights)
     info = json.load(open(HERE + "/appinfo.json"))
+    write_config(lights)
+    stop_server()
+    stop(SERVICES + SERVICE)
     ipk = "/tmp/%s.ipk" % info["id"]
     with open(ipk, "wb") as f:
         f.write(package(info))
@@ -94,10 +226,35 @@ def install():
     finally:
         os.remove(ipk)
     if '"state":"installed"' not in out:
-        sys.exit("the TV did not take the app:\n" + out[-800:])
+        give_up("the TV did not take the app:\n" + out[-800:])
     print("app installed")
+    if subprocess.run([ELEVATE, SERVICE], stdout=subprocess.DEVNULL).returncode:
+        give_up("Homebrew Channel could not give the recorder its rights")
+    stop(SERVICES + SERVICE)  # in case it was started before it had its rights
 
-    stop_server()
+    if lights:
+        piccap_off()
+    start = time.time()
+    status, ok = {}, False
+    for _ in range(15):
+        status = engine_status()
+        ok = status.get("elevated") and status.get("videoBackend") and recording_since(start)
+        if ok:
+            break
+        time.sleep(1)
+    if not ok:
+        give_up("the recorder did not start. It said:\n" + json.dumps(status, indent=2))
+    print("recording; video: %s, UI: %s" % (status.get("videoBackend"), status.get("uiBackend")))
+    with open(CONFIG) as f:
+        server = json.load(f).get("address")
+    if server:  # also without "lights": the settings may be from an earlier install
+        for _ in range(10):
+            if status.get("connected"):
+                break
+            time.sleep(1)
+            status = engine_status()
+        print("lights: %s %s" % ("connected to" if status.get("connected") else "no answer yet from", server))
+
     os.makedirs(os.path.dirname(HOOK), exist_ok=True)
     with open(HOOK, "w") as f:
         f.write("#!/bin/sh\nexec sh %s/run.sh\n" % HERE)
@@ -119,11 +276,14 @@ def remove():
     if os.path.exists(HOOK):
         os.remove(HOOK)
     stop_server()
+    stop(SERVICES + SERVICE)
     luna("luna://com.webos.appInstallService/dev/remove", {"id": info["id"], "subscribe": True},
          lambda s: not os.path.isdir(APPS + info["id"]) or "errorText" in s)
     shutil.rmtree(HERE)
+    shutil.rmtree(ENGINE, ignore_errors=True)
+    piccap_back()
     print("removed; your clips are still in %s/clips" % ROOT)
 
 
 if __name__ == "__main__":
-    {"install": install, "remove": remove}[sys.argv[1]]()
+    {"install": install, "lights": lambda: install(True), "remove": remove}[sys.argv[1]]()

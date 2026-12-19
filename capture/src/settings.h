@@ -3,7 +3,16 @@
 #include <pbnjson.h>
 #include <stdbool.h>
 
+// TV Replay runs as a service of its own. Built with -DPICCAP=ON, the engine takes
+// the place of the one inside PicCap instead, under PicCap's name.
+#ifdef TVREPLAY_PICCAP
+#define SERVICE_NAME "org.webosbrew.piccap.service"
 #define SETTINGS_PERSISTENCE_PATH "/media/developer/apps/usr/palm/services/org.webosbrew.piccap.service/config.json"
+#else
+#define SERVICE_NAME "org.tvreplay.app.service"
+// Outside the service's folder, which is replaced on every update.
+#define SETTINGS_PERSISTENCE_PATH "/media/developer/tvreplay/config.json"
+#endif
 
 // Settings stored in config.json file
 

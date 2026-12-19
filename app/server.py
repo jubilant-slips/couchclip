@@ -22,7 +22,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from mp4cut import cut
-from setup import luna
+from setup import SERVICE, luna, piccap_running
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("TVREPLAY_PORT", "8095"))
@@ -39,7 +39,7 @@ LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 STALE = 10  # s without a new segment: nothing is being recorded
 MIN_FREE = 200 << 20
 MAX_CLIPS = int(os.environ.get("TVREPLAY_MAX_MB", "0")) << 20  # 0: depends on the TV, see limit()
-LOAD_CHECK = 120  # s between checks that the app is still loaded
+LOAD_CHECK = 120  # s between checks that the recorder runs and the app is loaded
 
 lock = threading.Lock()  # guards index
 exporting = threading.Lock()  # one remux at a time, it is heavy for the TV
@@ -110,7 +110,7 @@ def duration(path):
 
 def press():
     if not recording():
-        raise Problem("off")
+        raise Problem("piccap" if piccap_running() else "off")
     snap = run_save("freeze")
     token = "".join(secrets.choice(LETTERS) for _ in range(14))
     saving.add(token)
@@ -378,19 +378,24 @@ class Handler(BaseHTTPRequestHandler):
                     store_index()
 
 
-def keep_loaded():
-    """Keep the app loaded without a window, so that the button shows the card
+def keep_ready():
+    """Keep the recorder running: calling its service starts it. Not next to PicCap,
+    because the TV has one capture client at a time.
+
+    Also keep the app loaded without a window, so that the button shows the card
     at once. It ends each time the card closes, and the TV may end it too."""
     def ask(uri, params):
         return luna("luna://" + uri, params, lambda s: s.rstrip().endswith("}"))
     while True:
         try:
+            if not piccap_running():
+                ask(SERVICE + "/status", {})
             on = '"Active"' in ask("com.webos.service.tvpower/power/getPowerState", {})
             running = ask("com.webos.applicationManager/running", {}) if on else ""
             if '"running"' in running and '"%s"' % APP not in running:
                 ask("com.webos.applicationManager/launch", {"id": APP, "preload": "full"})
         except Exception as e:
-            print("preload: %s" % e, flush=True)
+            print("keep ready: %s" % e, flush=True)
         if card_closed.wait(LOAD_CHECK):
             card_closed.clear()
             time.sleep(1)  # the card fades out and closes
@@ -407,5 +412,5 @@ if __name__ == "__main__":
                 shutil.rmtree(os.path.join(RING, name), ignore_errors=True)
     ThreadingHTTPServer.daemon_threads = True
     if shutil.which("luna-send"):
-        threading.Thread(target=keep_loaded, daemon=True).start()
+        threading.Thread(target=keep_ready, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
