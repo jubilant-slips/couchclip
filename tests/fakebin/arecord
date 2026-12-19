@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Stands in for arecord: beeps for 100 ms at every even second of the monotonic clock.
+
+FAKE_PPM     how much faster than real time the sound card runs
+FAKE_GAP     "A-B": the device is unavailable from A to B seconds after FAKE_T0
+FAKE_ABSENT  the device never works
+"""
+import math
+import os
+import struct
+import sys
+import time
+
+rate = 48000 * (1 + float(os.environ.get("FAKE_PPM", 0)) / 1e6)
+t0 = float(os.environ["FAKE_T0"])
+gap = [float(x) for x in os.environ.get("FAKE_GAP", "1e9-1e9").split("-")] \
+    if "FAKE_GAP" in os.environ else [1e9, 1e9]
+if "FAKE_ABSENT" in os.environ:
+    sys.exit("arecord: audio open error: Device or resource busy")
+
+start, sent = time.monotonic(), 0
+while True:
+    now = time.monotonic()
+    if gap[0] <= now - t0 < gap[1]:
+        sys.exit("arecord: audio open error: Device or resource busy")
+    while sent + 480 <= (now - start) * rate:
+        chunk = bytearray()
+        for i in range(sent, sent + 480):
+            t = start + i / rate
+            v = int(12000 * math.sin(2 * math.pi * 1000 * t)) if t % 2 < 0.1 else 0
+            chunk += struct.pack("<hh", v, v)
+        os.write(1, chunk)
+        sent += 480
+    time.sleep(0.004)

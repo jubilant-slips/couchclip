@@ -7,10 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
-#include <time.h>
 #include <unistd.h>
-
-extern int audio_stub_rate;
 
 static long file_size(const char* p)
 {
@@ -30,7 +27,7 @@ int main(void)
 
     replay_config_t cfg = {
         .width = w, .height = h, .fps = 30, .bitrate = 1000000,
-        .seconds = 10, .segment_seconds = 2, .ui_interval = 3,
+        .seconds = 10, .segment_seconds = 2,
         .dir = dir, .encoder_opts = "", .pipeline = pipeline,
     };
 
@@ -38,19 +35,22 @@ int main(void)
     char built[2048];
     replay_config_t def = cfg;
     def.pipeline = "";
-    assert(replay_build_pipeline(&def, false, built, sizeof(built)) == 0);
+    assert(replay_build_pipeline(&def, built, sizeof(built)) == 0);
     assert(strstr(built, "rvenc target-bitrate=1000000"));
     assert(strstr(built, "format=i420"));
     assert(strstr(built, "memory:DMABuf"));
     printf("default pipeline: %s\n", built);
-    // The pipeline runs through /bin/sh: it must parse (caps with parentheses need quoting).
-    char check[2300];
-    snprintf(check, sizeof(check), "sh -n -c \"%s\"", built);
-    assert(system(check) == 0);
-    assert(replay_build_pipeline(&def, true, built, sizeof(built)) == 0);
-    assert(strstr(built, "fdsrc fd=3") && strstr(built, "mux.audio_%u"));
-    snprintf(check, sizeof(check), "sh -n -c \"%s\"", built);
-    assert(system(check) == 0);
+
+    // It runs through sh -c, so the shell has to accept it, with and without sound.
+    char check[2200];
+    for (int sound = 0; sound < 2; sound++) {
+        def.audio_device = sound ? "hw:0,10" : NULL;
+        assert(replay_build_pipeline(&def, built, sizeof(built)) == 0);
+        FILE* sh = popen("sh -n", "w");
+        snprintf(check, sizeof(check), "%s\n", built);
+        fputs(check, sh);
+        assert(pclose(sh) == 0);
+    }
 
     replay_state_t* r = replay_start(&cfg);
     assert(r);
@@ -92,30 +92,6 @@ int main(void)
         usleep(33333);
     }
     replay_stop(r);
-    // Audio-clock pacing: a correct 48 kHz clock gives ~30 fps; a clock at a
-    // fifth of real time must slow video down without spinning the CPU.
-    cfg.pipeline = pipeline;
-    cfg.audio = true;
-    for (int pass = 0; pass < 2; pass++) {
-        audio_stub_rate = pass == 0 ? 48000 : 9600;
-        r = replay_start(&cfg);
-        assert(r);
-        clock_t c0 = clock();
-        for (int i = 0; i < 60; i++) {
-            replay_offer(r, &video, &ui);
-            usleep(33333);
-        }
-        replay_stop(r);
-        double cpu = (double)(clock() - c0) / CLOCKS_PER_SEC;
-        long f = file_size(out) / (long)frame;
-        printf("audio clock %d Hz: %ld frames in 2 s, cpu %.2f s\n", audio_stub_rate, f, cpu);
-        if (pass == 0) {
-            assert(f >= 55 && f <= 65);
-        } else {
-            assert(f >= 9 && f <= 15);
-        }
-        assert(cpu < 1.0);
-    }
     printf("OK\n");
     free(nv12); free(argb); free(vbuf);
     return 0;

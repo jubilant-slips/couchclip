@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""The clip server against a recorded buffer: run in tests/Dockerfile."""
+import contextlib
+import http.client
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+T = tempfile.mkdtemp()
+RING, CLIPS = T + "/ring", T + "/clips"
+os.mkdir(RING)
+os.mkdir(CLIPS)
+PORT = 8095
+env = dict(os.environ, TVREPLAY_DIR=RING, TVREPLAY_CLIPS=CLIPS, TVREPLAY_SAVE="tools/tvreplay-save.sh",
+           TVREPLAY_MAX_MB="50")
+
+
+def call(method, path, body=None, headers=None, host="127.0.0.1"):
+    c = http.client.HTTPConnection(host, PORT, timeout=30)
+    h = {"Origin": "file://"} if method == "POST" else {}
+    h.update(headers or {})
+    c.request(method, path, None if body is None else json.dumps(body), h)
+    r = c.getresponse()
+    data = r.read()
+    c.close()
+    return r, data
+
+
+def api(name, body=None, want=200, **kw):
+    r, data = call("POST", "/api/" + name, body or {}, **kw)
+    assert r.status == want, (name, r.status, data)
+    return json.loads(data)
+
+
+def probe(path):
+    return float(subprocess.check_output(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]))
+
+
+def clips():
+    return sorted(n for n in os.listdir(CLIPS) if n.endswith(".mp4"))
+
+
+# 70 s of picture and sound in 2 s segments, dated as the recorder would leave them.
+subprocess.run("ffmpeg -v error -f lavfi -i testsrc2=s=320x180:r=30:d=70 -f lavfi -i sine=d=70:r=48000 "
+               "-c:v libx264 -preset ultrafast -g 20 -bf 0 -pix_fmt yuv420p -c:a ac3 -ac 2 "
+               "-f segment -segment_time 2 -segment_format mpegts %s/seg%%06d.ts" % RING, shell=True, check=True)
+segs = sorted(os.listdir(RING))
+
+
+def touch(age=0):
+    now = time.time() - age
+    for i, name in enumerate(reversed(segs)):
+        os.utime(os.path.join(RING, name), (now - 2 * i,) * 2)
+
+
+def packets(path, stream):
+    """[(time, hash)] of every packet: the cut may only leave some out, not change them."""
+    out = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", stream, "-show_packets",
+                                   "-show_data_hash", "md5", "-show_entries", "packet=pts_time,data_hash",
+                                   "-of", "csv=p=0", path], text=True)
+    return [(float(a), b) for a, b in (line.split(",")[:2] for line in out.split())]
+
+
+def save():
+    touch()
+    token = api("press")["token"]
+    for _ in range(100):
+        state = api("status", {"token": token})
+        if state["ready"] or state["error"]:
+            return token, state
+        time.sleep(0.1)
+    raise AssertionError("not saved")
+
+
+def fake(name, mb, age):
+    with open(os.path.join(CLIPS, name), "wb") as f:
+        f.truncate(mb << 20)
+    os.utime(os.path.join(CLIPS, name), (time.time() - age,) * 2)
+
+
+def start():
+    server = subprocess.Popen([sys.executable, "app/server.py"], env=env)
+    for _ in range(50):
+        try:
+            call("GET", "/")
+            return server
+        except OSError:
+            time.sleep(0.1)
+    raise AssertionError("no server")
+
+
+# The limit follows the size of the TV's storage.
+def tv_limit(disk_mb, apps_mb, count, mb=32):
+    """Clips left, MB free after one more press on a TV with this storage."""
+    import server as s
+    from collections import namedtuple
+    s.CLIPS, s.index, s.MAX_CLIPS = tempfile.mkdtemp(), {}, 0
+    s.INDEX = s.CLIPS + "/.index.json"
+    size = lambda: sum(e.stat().st_size for e in os.scandir(s.CLIPS) if e.name.endswith(".mp4")) >> 20
+    free = lambda: disk_mb - apps_mb - size()
+    real, s.shutil = s.shutil, namedtuple("shutil", "disk_usage")(
+        lambda p: namedtuple("usage", "free")(max(0, free()) << 20))
+    for i in range(count):
+        name = "%s/replay-%04d.mp4" % (s.CLIPS, i)
+        with open(name, "wb") as f:
+            f.truncate(mb << 20)
+        os.utime(name, (1000 + i,) * 2)
+        s.make_room("replay-%04d.mp4" % i)
+    left = sorted(n for n in os.listdir(s.CLIPS) if n.endswith(".mp4"))
+    assert left and left[-1] == "replay-%04d.mp4" % (count - 1), "the newest must stay"
+    assert len(left) == count or free() >= size() - mb, (free(), size())
+    s.shutil = real
+    return len(left), free()
+
+
+sys.path.insert(0, "app")
+with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+    sizes = {name: tv_limit(*a) for name, a in {
+        "tiny": (600, 300, 40), "this TV": (5800, 2500, 120), "big": (16000, 4000, 300)}.items()}
+print("     clips kept, MB free:", sizes)
+assert sizes["tiny"][0] >= 4 and sizes["tiny"][1] >= 140 and sizes["this TV"][0] > 45 and sizes["big"][0] > 180, sizes
+
+fake("replay-found.mp4", 1, 99999)  # saved without the server
+server = start()
+try:
+    touch(60)
+    assert api("press", want=409)["error"] == "off"
+    touch()
+    r = api("press")
+    token = r["token"]
+    # What the QR code can hold (app/qr.js).
+    assert re.match(r"HTTP://[\d.]+:8095/C/[0-9A-Z]{14}$", r["url"]) and len(r["url"]) <= 47, r
+    link = r["url"].split(":8095")[1]
+    assert not api("status", {"token": token})["opened"]
+    assert b"<video" in call("GET", link)[1]
+    r = json.loads(call("GET", link + "/status")[1])  # the phone may be quicker than the TV
+    key = r["key"]
+    s = api("status", {"token": token})
+    assert s["opened"] and s["error"] is None, s
+    while not json.loads(call("GET", link + "/status")[1])["ready"]:
+        time.sleep(0.1)
+    assert not [n for n in os.listdir(RING) if n.startswith("snap-")], "the buffer is still held"
+
+    def library():
+        return json.loads(call("GET", "/r/%s/clips" % key)[1])
+
+    def erase(tokens, key=key, want=200, **kw):
+        r, data = call("POST", "/r/%s/delete" % key, {"tokens": tokens}, **kw)
+        assert r.status == want, (r.status, data)
+
+    both = library()["clips"]
+    assert [c["token"] for c in both][0] == token and len(both) == 2 and 59 <= both[0]["duration"] <= 63, both
+    path = os.path.join(CLIPS, [n for n in clips() if n != "replay-found.mp4"][0])
+    whole = open(path, "rb").read()
+    erase([both[1]["token"]])
+    assert clips() == [os.path.basename(path)]
+
+    # Shorter lengths: the same last pictures and sound, untouched and in step.
+    full = {s: packets(path, s) for s in ("v", "a")}
+    for seconds in (15, 30):
+        r, data = call("GET", "/c/%s/video.mp4?s=%d" % (token, seconds))
+        cut = T + "/cut.mp4"
+        open(cut, "wb").write(data)
+        assert r.status == 200 and seconds <= probe(cut) <= seconds + 2.5, probe(cut)
+        shift = []
+        for s in ("v", "a"):
+            part = packets(cut, s)
+            same = full[s][-len(part):]
+            assert len(part) > seconds * 25 and [h for _, h in part] == [h for _, h in same], s
+            shift += [b[0] - a[0] for a, b in zip(part, same)]
+        assert max(shift) - min(shift) < 0.002, (min(shift), max(shift))
+        assert not subprocess.run(["ffmpeg", "-v", "error", "-i", cut, "-f", "null", "-"],
+                                  capture_output=True, check=True).stderr
+        for spec, want in (("0-1", data[:2]), ("100-", data[100:]), ("-50", data[-50:]), ("9000-900000", data[9000:900001])):
+            r, got = call("GET", "/c/%s/video.mp4?s=%d" % (token, seconds), headers={"Range": "bytes=" + spec})
+            assert r.status == 206 and got == want, spec
+    assert call("GET", "/c/%s/video.mp4?s=60" % token)[1] == whole
+    assert call("GET", "/c/%s/video.mp4?s=7" % token)[1] == whole
+    assert call("GET", "/c/%s/video.mp4" % token, headers={"Range": "bytes=999999999-"})[0].status == 416
+    assert library()["clips"][0]["downloaded"] is None
+    r, data = call("GET", "/c/%s/download?s=15" % token)
+    assert re.search(r'attachment; filename="replay-\d+-\d+-15s.mp4"', r.getheader("Content-Disposition"))
+    time.sleep(0.2)
+    assert library()["clips"][0]["downloaded"] == 15
+
+    # Only the app on the TV can save, and only a phone with the key can list or delete.
+    api("press", want=403, headers={"Origin": "http://example.com"})
+    api("press", want=403, headers={"Host": "example.com:8095"})
+    lan = subprocess.check_output(["hostname", "-I"], text=True).split()[0]
+    api("press", want=403, host=lan, headers={"Host": "127.0.0.1:8095"})
+    erase([token], key="x" * 16, want=403, host=lan)
+    assert call("GET", "/c/%s/status" % token, host=lan)[0].status == 200
+    for path_ in ("/", "/c/", "/c/AAAAAAAAAAAA", "/c/../server.py", "/c/%s/../.key" % token, "/api/status",
+                  "/r/", "/r/clips", "/r/%s/clips" % ("x" * 16), "/r/%s/../.key" % key):
+        r, data = call("GET", path_)
+        assert r.status == 404 and key.encode() not in data, path_
+    for bad in (b"", b"[]", b"{}", b'{"tokens": 3}'):
+        c = http.client.HTTPConnection("127.0.0.1", PORT)
+        c.request("POST", "/r/%s/delete" % key, bad)
+        assert c.getresponse().status == 400, bad
+
+    # Two presses in a row are two clips.
+    touch()
+    one, two = api("press")["token"], api("press")["token"]
+    while library()["saving"]:
+        time.sleep(0.1)
+    assert {one, two, token} == {c["token"] for c in library()["clips"]} and len(clips()) == 3
+    erase([one, two, "gone"])
+    assert clips() == [os.path.basename(path)] and call("GET", "/c/" + one)[0].status == 404
+
+    # Over the limit the oldest clips go; nothing else does.
+    fake("holiday.mp4", 60, 9999)
+    os.utime(path, (1, 1))
+    fake("replay-newer.mp4", 49, 5000)
+    token, state = save()
+    assert state["ready"] and len(clips()) == 2 and "holiday.mp4" in clips(), (state, clips())
+    link = "/c/" + token
+
+    # Links outlive a restart.
+    whole = call("GET", link + "/video.mp4")[1]
+    server.terminate()
+    server.wait()
+    server = start()
+    assert call("GET", link + "/video.mp4")[1] == whole and library()["clips"][0]["token"] == token
+
+    # A clip that cannot be written says so, and lets go of the buffer.
+    server.terminate()
+    server.wait()
+    env["TVREPLAY_SAVE"] = T + "/broken.sh"
+    with open(env["TVREPLAY_SAVE"], "w") as f:
+        f.write('[ "$1" = export ] && exit 1; exec sh tools/tvreplay-save.sh "$@"')
+    server = start()
+    assert save()[1]["error"] == "failed" and not [n for n in os.listdir(RING) if n.startswith("snap-")]
+    print("ok   app server")
+finally:
+    server.terminate()

@@ -10,7 +10,7 @@ MIT). One capture feeds two outputs:
 - **Ambient:** frames are scaled down to PicCap's configured size and sent to
   HyperHDR exactly as before.
 - **Replay:** a separate, lower-priority thread blends video and UI at 720p and
-  pipes I420 into a GStreamer child (`rvscale ! rvenc ! splitmuxsink`), which
+  pipes NV12 into a GStreamer child (`rvscale ! rvenc ! splitmuxsink`), which
   keeps rolling 2 s MPEG-TS segments in `/tmp/tvreplay`. If replay falls behind
   it repeats or drops replay frames; the capture thread never waits for it.
 
@@ -22,12 +22,54 @@ without re-encoding.
 | Path | What |
 | --- | --- |
 | `capture/` | hyperion-webos fork; replay code in `unicapture/replay.c` |
+| `app/` | The card on the TV, the clip server and the phone page |
+| `tools/install-tv.sh` | Install or remove `app/` on a TV |
 | `tools/tvreplay-save.sh` | Save the last N seconds as MP4 |
 | `tools/replay-config.example.json` | Replay keys to merge into PicCap's `config.json` |
-| `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts (with `tests/audio_stub.c`) |
-| `capture/unicapture/audio.c` | TV sound capture (ALSA `hw:0,10`) and AAC encoding via the TV's own libavcodec |
+| `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
+| `tests/app_test.py` | Test of the clip server (needs Docker) |
 | `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |
-| `tools/ts2mp4.py` | Remux joined segments (H.264 + AAC) to MP4 on the TV |
+| `docs/findings.md` | What was measured on the TV, and how its hardware behaves |
+| `tests/run.sh` | All host tests, including sound and picture sync (needs Docker) |
+
+## Save button
+
+```sh
+tools/install-tv.sh TV_ADDRESS          # or: TV_ADDRESS remove
+```
+
+This adds the TV Replay app and a clip server, started at boot from
+`/var/lib/webosbrew/init.d/70-tvreplay`. Point a remote button at the app, for
+example with [Glasshouse](https://github.com/rorygallagher2024/glasshouse)
+(Remote, then the button, then TV Replay).
+
+Pressing the button saves the last minute and shows a small card with a QR code
+in the top right corner. The buffer is held before the card is drawn, so the card
+is not in the clip.
+
+- **With a phone:** scan the code. The card closes, and the phone shows the last 15
+  seconds, which can be changed to 30 seconds or the whole minute and downloaded.
+- **Without one:** the clip is saved anyway. OK, or any other button, puts the card
+  away, and it goes by itself after 15 seconds.
+
+The phone page also lists the earlier clips, to watch, download or delete one, or
+to delete all of them. Add it to the home screen to open it without a code.
+
+The TV keeps the whole minute, about 32 MB, in `/media/developer/tvreplay/clips`,
+and cuts the shorter lengths as it sends them (`app/mp4cut.py`). Clips may take half
+of the space they and the free space make up together, so the TV always keeps at
+least as much free as they use. Over that, saving one deletes the oldest, so download
+the ones worth keeping. `TVREPLAY_MAX_MB`, set in `app/run.sh`, sets a fixed limit
+instead.
+
+Starting the app takes the TV two to four seconds, so the server keeps it loaded
+without a window (`"preload": "full"`) and the button only has to show it.
+
+The server listens on port 8095. Only the app on the TV can save. Any phone that has
+opened a clip gets the link to all of them and can delete them; the links hold random
+tokens, and delete `clips/.key` and restart the TV to make a new one. It is plain
+HTTP, so do not forward the port. Sound is AC-3, which Chrome does not play; the
+phone page says so.
 
 ## Configuration
 
@@ -38,16 +80,44 @@ or `--replay` is passed on the command line. Other keys, with defaults:
 4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
 3 (refresh the UI layer every N frames), `replay-dir` `/tmp/tvreplay`,
 `replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
-`gst-launch` override; with audio, ADTS AAC arrives on fd 3), `replay-audio`
-true, `replay-audio-devices` `hw:0,10|hw:0,12`, `replay-audio-bitrate` 128000.
+`gst-launch` override).
 
-Audio: the TV's output mix is read from the ALSA loopback `hw:0,10` and
-encoded to AAC in-process with the TV's `libavcodec.so.59` (dlopen'd; headers
-in `capture/third_party/ffmpeg-5.0`). The audio sample count is the replay
-clock, so video is paced against it and the two cannot drift. If no device or
-encoder is available, replay runs video-only.
+The `rvenc` encoder on the B4 refuses anything above 1280x720 at 30 fps. Measured
+next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
 
-The `rvenc` encoder on the B4 is limited to 1280x720 at 30 fps.
+| Mode | Blending (UI over video) | Encoder |
+| --- | --- | --- |
+| 720p30 | 28 fps, 16 ms per frame | works; 42.5 fps at most on its own |
+| 720p60 | 54 fps, 13 ms | refused |
+| 1080p30 | 26 fps, 28 ms | refused |
+| 1080p60 | 15 fps, 30 ms | refused |
+
+With real video, sound and the lights on, 720p30 ran at 30 fps and kept the TV
+about 60% busy. Reading frames out of graphics memory is the expensive part: a
+720p UI grab takes 7 ms plus 13 ms to copy, so it is done every third frame and
+the copy is spread over those three frames. Video costs under 1 ms per frame.
+
+The TV's driver delivers every Nth frame and works N out only when capture
+starts. Started on a 60 fps video, it then captured a 30 fps one at 15 fps, for
+the lights as well. So the engine compares the rate it gets with the rate of the
+video playing, and restarts the capture when they do not fit
+(`unicapture/rate_check.c`), about 2.5 seconds after such a change. The lights
+keep their last colours for that moment. This runs only with `libvtcapture`.
+
+The engine can only open `libvtcapture` from PicCap's install path; from anywhere
+else it cannot capture the video layer.
+
+### Sound
+
+Off by default. `"replay-audio": true` records the TV's sound as 48 kHz stereo
+AC-3 (the TV's GStreamer has no AAC encoder). `replay-audio-device` is the ALSA
+capture device, default `hw:0,10`, which carries the TV's sound on the B4. Other
+models differ, and some capture devices are microphones, so check before turning
+it on. `replay-audio-delay-ms` (default 0) moves the sound later, or earlier if
+negative. The device takes one user at a time, so it may conflict with Bluetooth
+audio; the clip has silence while it is unavailable.
+
+If the encoder has to restart, the buffer starts over.
 
 ## Build
 
@@ -68,23 +138,7 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 
 ## Status
 
-Prototype. Tested on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75:
-`rvenc` encodes 720p at about 43 fps; CPU video+UI blend at 720p reached about
-15 fps in a single thread, which is why replay blends on its own thread.
-Live test on the B4 (0.1.3 + quoted pipeline): replay held 720p30 with 0
-encoder restarts while feeding HyperHDR at 24-25 fps (PicCap alone: ~25);
-about 1.1 cores with `replay-ui-interval` 3; 60 s buffer about 33 MB.
-
-Live test with sound (0.2.1, 6 min, YouTube): 30 fps encoded, 0 encoder
-restarts, sound in every clip (48 kHz stereo AAC), audio/video lip-sync
-looked right to the owner, no drift growth between 3 and 6 min. HyperHDR fed at
-about 26 fps (PicCap alone about 29.5 in that run); frame acquire (15-17 ms)
-is the hotspot. About 1.4 cores total, ring about 35 MB, 60 s clip about
-32 MB. Clips are whole segments, so they run up to about 2 s long.
-
-Not yet done: the Sling-button picker, QR delivery and Glasshouse
-integration; trimming clips to exact length; tests in Stremio, the browser
-and long runs.
-
-Nothing is installed on the TV yet: every run so far was a temporary test.
-Numbers, TV details and open issues: [docs/findings.md](docs/findings.md).
+Prototype. Works on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75: 720p30
+with sound, next to HyperHDR, in runs of under a minute. Not checked yet: long
+runs, HDMI and protected sources, Bluetooth sound, and sound/picture offset on
+the TV itself.

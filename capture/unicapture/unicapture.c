@@ -1,5 +1,6 @@
 #include "unicapture.h"
 #include "converter.h"
+#include "rate_check.h"
 #include "replay.h"
 #include "log.h"
 #include "utils.h"
@@ -35,6 +36,58 @@ static int reserve_buffer(uint8_t** buffer, size_t* capacity, size_t size)
 static void borrow_frame(frame_info_t* output, const frame_info_t* input)
 {
     *output = *input;
+}
+
+// Points `frame` at a tightly packed ARGB or NV12 picture in `buffer`.
+static bool layout_frame(frame_info_t* frame, uint8_t** buffer, size_t* capacity, pixel_format_t format, int width, int height)
+{
+    const size_t pixels = (size_t)width * height;
+    frame->pixel_format = PIXFMT_INVALID;
+    if (reserve_buffer(buffer, capacity, format == PIXFMT_ARGB ? pixels * 4 : pixels * 3 / 2) != 0) {
+        return false;
+    }
+    memset(frame, 0, sizeof(*frame));
+    frame->pixel_format = format;
+    frame->width = width;
+    frame->height = height;
+    frame->planes[0].buffer = *buffer;
+    if (format == PIXFMT_ARGB) {
+        frame->planes[0].stride = width * 4;
+    } else {
+        frame->planes[0].stride = width;
+        frame->planes[1].buffer = *buffer + pixels;
+        frame->planes[1].stride = width;
+    }
+    return true;
+}
+
+static bool copy_frame(frame_info_t* dst, uint8_t** buffer, size_t* capacity, const frame_info_t* src)
+{
+    if (!layout_frame(dst, buffer, capacity, src->pixel_format, src->width, src->height)) {
+        return false;
+    }
+    const int row = src->pixel_format == PIXFMT_ARGB ? src->width * 4 : src->width;
+    CopyPlane(src->planes[0].buffer, src->planes[0].stride, dst->planes[0].buffer, row, row, src->height);
+    if (src->pixel_format != PIXFMT_ARGB) {
+        CopyPlane(src->planes[1].buffer, src->planes[1].stride, dst->planes[1].buffer, row, row, src->height / 2);
+    }
+    return true;
+}
+
+static bool scale_frame(frame_info_t* dst, uint8_t** buffer, size_t* capacity, const frame_info_t* src, int width, int height)
+{
+    if (!layout_frame(dst, buffer, capacity, src->pixel_format, width, height)) {
+        return false;
+    }
+    if (src->pixel_format == PIXFMT_ARGB) {
+        ARGBScale(src->planes[0].buffer, src->planes[0].stride, src->width, src->height,
+            dst->planes[0].buffer, dst->planes[0].stride, width, height, kFilterBilinear);
+    } else {
+        NV12Scale(src->planes[0].buffer, src->planes[0].stride, src->planes[1].buffer, src->planes[1].stride,
+            src->width, src->height, dst->planes[0].buffer, dst->planes[0].stride,
+            dst->planes[1].buffer, dst->planes[1].stride, width, height, kFilterBilinear);
+    }
+    return true;
 }
 
 int unicapture_init_backend(cap_backend_config_t* config, capture_backend_t* backend, const char* name)
@@ -104,14 +157,32 @@ void* unicapture_vsync_handler(void* data)
 {
     unicapture_state_t* this = (unicapture_state_t*)data;
 
+    rate_check_t rate = { 0 };
+
     INFO("vsync thread starting...");
 
     while (this->vsync_thread_running) {
         if (this->vsync && this->video_capture_running && this->video_capture->wait) {
-            if ((this->video_capture->wait(this->video_capture->state)) == -99) { // stop video capture (will be started again in unicapture_run())
+            const int ret = this->video_capture->wait(this->video_capture->state);
+            bool restart = false;
+            // Only vtcapture is known to keep a divider (see rate_check.h).
+            if (ret == 0 && strstr(this->video_capture->name, "libvtcapture") != NULL) {
+                double source_fps;
+                __atomic_load(&this->source_fps, &source_fps, __ATOMIC_RELAXED);
+                restart = rate_check_frame(&rate, getticks_us(), source_fps, this->fps);
+                if (restart) {
+                    INFO("Video capture does not keep up with a %.2f fps source, restarting it", source_fps);
+                }
+            }
+            if (ret == -99 || restart) { // stop video capture (will be started again in unicapture_run())
                 INFO("Stopping video capture.");
+                pthread_mutex_lock(&this->video_lock);
                 this->video_capture->terminate(this->video_capture->state);
                 this->video_capture_running = false;
+                if (restart) {
+                    this->video_restarted = getticks_us();
+                }
+                pthread_mutex_unlock(&this->video_lock);
             }
         } else {
             usleep(1000000 / (this->fps == 0 ? 30 : this->fps));
@@ -147,6 +218,7 @@ void* unicapture_run(void* data)
     converter_init(&final_converter);
 
     pthread_mutex_init(&this->vsync_lock, NULL);
+    pthread_mutex_init(&this->video_lock, NULL);
     pthread_cond_init(&this->vsync_cond, NULL);
 
     frame_info_t blended_frame = { PIXFMT_INVALID };
@@ -154,10 +226,17 @@ void* unicapture_run(void* data)
     size_t blended_frame_capacities[MAX_PLANES] = { 0 };
     uint8_t* blend_alpha_y = NULL;
     size_t blend_alpha_y_capacity = 0;
-    uint8_t* ambient_ui_buf = NULL;
-    size_t ambient_ui_capacity = 0;
-    uint8_t* ambient_video_buf = NULL;
-    size_t ambient_video_capacity = 0;
+
+    // Replay: full-size copies of both layers and their ambient-size versions.
+    frame_info_t ui_held = { PIXFMT_INVALID }; // grabbed, not completely copied yet
+    int ui_rows = 0; // rows of it copied so far
+    frame_info_t ui_copy = { PIXFMT_INVALID };
+    frame_info_t ui_small = { PIXFMT_INVALID };
+    uint8_t *ui_copy_buf = NULL, *ui_small_buf = NULL, *video_copy_buf = NULL, *video_small_buf = NULL;
+    size_t ui_copy_capacity = 0, ui_small_capacity = 0, video_copy_capacity = 0, video_small_capacity = 0;
+    uint64_t ui_counter = 0;
+    uint64_t step_us[5] = { 0 };
+    unsigned step_frames = 0, step_ui_frames = 0;
 
     this->vsync_thread_running = true;
     pthread_create(&this->vsync_thread, NULL, unicapture_vsync_handler, this);
@@ -196,61 +275,110 @@ void* unicapture_run(void* data)
         frame_info_t video_frame = { PIXFMT_INVALID };
         frame_info_t video_frame_converted = { PIXFMT_INVALID };
 
+        // With the replay buffer on, frames are large and reading them out of
+        // graphics memory is slow. So each layer is copied out exactly once. The
+        // UI layer is grabbed every ui_interval frames, and that snapshot is
+        // copied in as many slices, so that no single frame runs late.
+        const bool replaying = this->replay != NULL && this->out_width > 0 && this->out_height > 0;
+        const int ui_interval = replaying && this->ui_interval > 1 ? this->ui_interval : 1;
+        if (!replaying || !this->ui_capture_running) {
+            ui_held.pixel_format = PIXFMT_INVALID;
+            ui_small.pixel_format = PIXFMT_INVALID;
+        }
+        const bool grab_ui = !replaying
+            || (ui_held.pixel_format == PIXFMT_INVALID
+                && (ui_small.pixel_format == PIXFMT_INVALID || ui_counter % (uint64_t)ui_interval == 0));
+        ui_counter++;
+
         // Capture frames
-        if (this->ui_capture_running) {
+        if (this->ui_capture_running && grab_ui) {
             if ((ret = ui_capture->acquire_frame(ui_capture->state, &ui_frame)) != 0) {
                 ui_frame.pixel_format = PIXFMT_INVALID;
             }
         }
+        const uint64_t ui_grabbed = getticks_us();
 
+        pthread_mutex_lock(&this->video_lock);
         if (this->video_capture_running) {
             if ((ret = video_capture->acquire_frame(video_capture->state, &video_frame)) != 0) {
                 DBG("video_capture acquire_frame failed: %d", ret);
                 video_frame.pixel_format = PIXFMT_INVALID;
             }
         }
+        const uint64_t video_grabbed = getticks_us();
+        // While capture restarts, the last picture stays: without the video the
+        // lights would go dark for a moment.
+        const bool hold = video_frame.pixel_format == PIXFMT_INVALID && this->video_restarted != 0
+            && video_grabbed - this->video_restarted < 500000;
 
-        // tv-replay: offer full-size frames to the replay buffer, then scale
-        // down to the ambient output size so the hyperion path costs the same
-        // as before. The raw frames are kept for release_frame().
+        // The raw frames are kept for release_frame().
         frame_info_t ui_raw = ui_frame;
         frame_info_t video_raw = video_frame;
 
-        if (this->replay != NULL) {
-            replay_offer(this->replay, &video_raw, &ui_raw);
-        }
+        if (replaying) {
+            if (ui_raw.pixel_format == PIXFMT_ARGB) {
+                // Released once the last slice is copied, not at the end of this frame.
+                borrow_frame(&ui_held, &ui_raw);
+                ui_raw.pixel_format = PIXFMT_INVALID;
+                ui_rows = 0;
+                if (!layout_frame(&ui_copy, &ui_copy_buf, &ui_copy_capacity, PIXFMT_ARGB, ui_held.width, ui_held.height)) {
+                    ui_rows = ui_held.height;
+                }
+            }
+            bool new_ui = false;
+            if (ui_held.pixel_format != PIXFMT_INVALID) {
+                // The very first UI picture is needed at once.
+                const int slices = ui_small.pixel_format == PIXFMT_INVALID ? 1 : ui_interval;
+                const int left = ui_held.height - ui_rows;
+                const int slice = (ui_held.height + slices - 1) / slices;
+                const int rows = left < slice ? left : slice;
+                if (rows > 0) {
+                    CopyPlane(ui_held.planes[0].buffer + (size_t)ui_rows * ui_held.planes[0].stride, ui_held.planes[0].stride,
+                        ui_copy.planes[0].buffer + (size_t)ui_rows * ui_copy.planes[0].stride, ui_copy.planes[0].stride,
+                        ui_held.width * 4, rows);
+                    ui_rows += rows;
+                }
+                if (ui_rows >= ui_held.height) {
+                    new_ui = ui_copy.pixel_format != PIXFMT_INVALID;
+                    ui_capture->release_frame(ui_capture->state, &ui_held);
+                    ui_held.pixel_format = PIXFMT_INVALID;
+                }
+            }
+            const uint64_t ui_copied = getticks_us();
+            if (video_raw.pixel_format == PIXFMT_YUV420_SEMI_PLANAR) {
+                copy_frame(&video_frame, &video_copy_buf, &video_copy_capacity, &video_raw);
+            }
+            const uint64_t video_copied = getticks_us();
 
-        if (this->out_width > 0 && this->out_height > 0) {
-            const int ow = this->out_width;
-            const int oh = this->out_height;
-
-            if (ui_frame.pixel_format == PIXFMT_ARGB && (ui_frame.width != ow || ui_frame.height != oh)
-                && reserve_buffer(&ambient_ui_buf, &ambient_ui_capacity, (size_t)ow * oh * 4) == 0) {
-                ARGBScale(ui_raw.planes[0].buffer, ui_raw.planes[0].stride, ui_raw.width, ui_raw.height,
-                    ambient_ui_buf, ow * 4, ow, oh, kFilterBilinear);
-                memset(&ui_frame, 0, sizeof(ui_frame));
-                ui_frame.pixel_format = PIXFMT_ARGB;
-                ui_frame.width = ow;
-                ui_frame.height = oh;
-                ui_frame.planes[0].buffer = ambient_ui_buf;
-                ui_frame.planes[0].stride = ow * 4;
+            if (!hold) {
+                replay_offer(this->replay, &video_frame, new_ui ? &ui_copy : NULL);
             }
 
-            if (video_frame.pixel_format == PIXFMT_YUV420_SEMI_PLANAR && (video_frame.width != ow || video_frame.height != oh)
-                && reserve_buffer(&ambient_video_buf, &ambient_video_capacity, (size_t)ow * oh * 3 / 2) == 0) {
-                NV12Scale(video_raw.planes[0].buffer, video_raw.planes[0].stride,
-                    video_raw.planes[1].buffer, video_raw.planes[1].stride,
-                    video_raw.width, video_raw.height,
-                    ambient_video_buf, ow, ambient_video_buf + (size_t)ow * oh, ow,
-                    ow, oh, kFilterBilinear);
-                memset(&video_frame, 0, sizeof(video_frame));
-                video_frame.pixel_format = PIXFMT_YUV420_SEMI_PLANAR;
-                video_frame.width = ow;
-                video_frame.height = oh;
-                video_frame.planes[0].buffer = ambient_video_buf;
-                video_frame.planes[0].stride = ow;
-                video_frame.planes[1].buffer = ambient_video_buf + (size_t)ow * oh;
-                video_frame.planes[1].stride = ow;
+            // Scale down to the ambient size, so that everything below costs the
+            // same as without the replay buffer.
+            if (new_ui) {
+                scale_frame(&ui_small, &ui_small_buf, &ui_small_capacity, &ui_copy, this->out_width, this->out_height);
+            }
+            borrow_frame(&ui_frame, &ui_small);
+            if (video_frame.pixel_format == PIXFMT_YUV420_SEMI_PLANAR) {
+                const frame_info_t full = video_frame;
+                scale_frame(&video_frame, &video_small_buf, &video_small_capacity, &full, this->out_width, this->out_height);
+            }
+
+            step_us[0] += ui_grabbed - frame_wait;
+            step_us[1] += video_grabbed - ui_grabbed;
+            step_us[2] += ui_copied - video_grabbed;
+            step_us[3] += video_copied - ui_copied;
+            step_us[4] += getticks_us() - video_copied;
+            step_ui_frames += new_ui;
+            if (++step_frames == 150) {
+                DBG("replay: average us per frame: video grab %llu, copy %llu; offer and scale %llu; per UI grab: grab %llu, copy %llu",
+                    (unsigned long long)(step_us[1] / step_frames), (unsigned long long)(step_us[3] / step_frames),
+                    (unsigned long long)(step_us[4] / step_frames),
+                    (unsigned long long)(step_us[0] / (step_ui_frames ? step_ui_frames : 1)),
+                    (unsigned long long)(step_us[2] / (step_ui_frames ? step_ui_frames : 1)));
+                memset(step_us, 0, sizeof(step_us));
+                step_frames = step_ui_frames = 0;
             }
         }
 
@@ -392,11 +520,11 @@ void* unicapture_run(void* data)
             INFO("Buffer dumped to: %s", filename);
         }
 
-        if (this->callback != NULL && (target_format == PIXFMT_RGB || target_format == PIXFMT_ARGB)) {
+        if (!hold && this->callback != NULL && (target_format == PIXFMT_RGB || target_format == PIXFMT_ARGB)) {
             this->callback(this->callback_data, final_frame.width, final_frame.height, final_frame.planes[0].buffer);
         }
 
-        if (this->callback_nv12 != NULL && target_format == PIXFMT_YUV420_SEMI_PLANAR) {
+        if (!hold && this->callback_nv12 != NULL && target_format == PIXFMT_YUV420_SEMI_PLANAR) {
             this->callback_nv12(this->callback_data, final_frame.width, final_frame.height, final_frame.planes[0].buffer,
                 final_frame.planes[1].buffer, final_frame.planes[0].stride, final_frame.planes[1].stride);
         }
@@ -410,6 +538,7 @@ void* unicapture_run(void* data)
         if (video_raw.pixel_format != PIXFMT_INVALID) {
             video_capture->release_frame(video_capture->state, &video_raw);
         }
+        pthread_mutex_unlock(&this->video_lock);
 
         uint64_t frame_released = getticks_us();
 
@@ -460,8 +589,13 @@ void* unicapture_run(void* data)
         }
     }
     free(blend_alpha_y);
-    free(ambient_ui_buf);
-    free(ambient_video_buf);
+    if (ui_held.pixel_format != PIXFMT_INVALID) {
+        ui_capture->release_frame(ui_capture->state, &ui_held);
+    }
+    free(ui_copy_buf);
+    free(ui_small_buf);
+    free(video_copy_buf);
+    free(video_small_buf);
 
     converter_release(&ui_converter);
     converter_release(&video_converter);

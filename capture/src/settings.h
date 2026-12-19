@@ -46,8 +46,8 @@ typedef struct _settings_t {
     char* replay_encoder_opts;
     char* replay_pipeline;
     bool replay_audio;
-    char* replay_audio_devices;
-    int replay_audio_bitrate;
+    char* replay_audio_device;
+    int replay_audio_delay_ms;
 } settings_t;
 
 void settings_init(settings_t*);

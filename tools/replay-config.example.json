@@ -11,6 +11,6 @@
   "replay-encoder-opts": "",
   "replay-pipeline": "",
   "replay-audio": true,
-  "replay-audio-devices": "hw:0,10|hw:0,12",
-  "replay-audio-bitrate": 128000
+  "replay-audio-device": "hw:0,10",
+  "replay-audio-delay-ms": 0
 }

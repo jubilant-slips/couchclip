@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Remux an MPEG-TS file holding one H.264 stream (and optionally one ADTS AAC
-stream) into a faststart MP4.
+"""Remux an MPEG-TS file (H.264, optionally with AC-3 sound) into a faststart MP4.
 
 usage: ts2mp4.py IN.ts OUT.mp4
 
@@ -8,9 +7,8 @@ Runs on the TV (python3 standard library only), because the TV's tsdemux does
 not link to h264parse ! mp4mux. Nothing is re-encoded. Handles what rvenc
 writes: one PES packet per picture, no B-frames, SPS/PPS before every keyframe.
 Frame timing comes from the PTS. Pictures before the first keyframe are dropped,
-and so is the last one, which may be cut short by the freeze. Audio is aligned
-to the first kept picture by PTS (an edit list covers any sub-frame offset),
-and audio outside the video's time span is dropped.
+and so is the last one, which may be cut short by the freeze. Sound is trimmed
+to the pictures that are left and keeps its exact offset to them.
 Exits non-zero on failure and leaves no partial output.
 """
 import os
@@ -19,6 +17,10 @@ import struct
 import sys
 
 CLOCK = 90000  # PTS units per second
+AC3_RATE = 48000
+AC3_SAMPLES = 1536  # per AC-3 frame
+AC3_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
+            384, 448, 512, 576, 640)
 
 
 def packets(data):
@@ -37,8 +39,19 @@ def packets(data):
         i += 188
 
 
+def is_ac3(stream_type, descriptors):
+    """AC-3 has its own stream type in ATSC; DVB marks it with a descriptor."""
+    i = 0
+    while stream_type == 0x06 and i + 2 <= len(descriptors):
+        tag, size = descriptors[i], descriptors[i + 1]
+        if tag == 0x6A or (tag == 0x05 and descriptors[i + 2:i + 6] == b"AC-3"):
+            return True
+        i += 2 + size
+    return stream_type == 0x81
+
+
 def find_pids(data):
-    """Returns (video_pid, audio_pid or None) from the first PMT."""
+    """Returns (video pid, audio pid or None) from the program tables."""
     pmt_pid = None
     for pid, start, p in packets(data):
         if not start or pid not in (0, pmt_pid):
@@ -53,23 +66,23 @@ def find_pids(data):
             video = audio = None
             i = 12 + ((s[10] & 0x0F) << 8 | s[11])
             while i + 5 <= end:
-                kind, epid = s[i], (s[i + 1] & 0x1F) << 8 | s[i + 2]
-                if kind == 0x1B and video is None:  # H.264
-                    video = epid
-                elif kind == 0x0F and audio is None:  # AAC (ADTS)
-                    audio = epid
-                i += 5 + ((s[i + 3] & 0x0F) << 8 | s[i + 4])
-            if video is None:
-                raise ValueError("no H.264 stream found")
-            return video, audio
+                es_pid = (s[i + 1] & 0x1F) << 8 | s[i + 2]
+                size = (s[i + 3] & 0x0F) << 8 | s[i + 4]
+                if s[i] == 0x1B:  # H.264
+                    video = video or es_pid
+                elif is_ac3(s[i], s[i + 5:i + 5 + size]):
+                    audio = audio or es_pid
+                i += 5 + size
+            if video:
+                return video, audio
     raise ValueError("no H.264 stream found")
 
 
-def pictures(data, video_pid):  # also used for audio PES
-    """Returns [(pts or None, Annex B bytes)], one entry per PES packet."""
+def pes_packets(data, wanted):
+    """Returns [(pts or None, payload)], one entry per PES packet."""
     out, cur = [], None
     for pid, start, p in packets(data):
-        if pid != video_pid:
+        if pid != wanted:
             continue
         if start:
             if p[:3] != b"\0\0\1":
@@ -156,32 +169,22 @@ def durations(times):
     return [s if 0 < s <= CLOCK else usual for s in steps] + [usual]
 
 
-AUDIO_RATE = 48000
-AAC_FRAME = 1024  # samples per AAC frame
-
-
-def adts_frames(pes_list):
-    """Returns [(pts, raw AAC frame)] from ADTS PES packets, 48 kHz stereo LC."""
+def ac3_frames(data, pid):
+    """Returns [(pts, frame)] for every complete AC-3 frame."""
     out = []
-    for pts, es in pes_list:
-        i, n = 0, 0
-        while i + 7 <= len(es):
-            if es[i] != 0xFF or es[i + 1] & 0xF6 != 0xF0:
-                i += 1
-                continue
-            length = (es[i + 3] & 3) << 11 | es[i + 4] << 3 | es[i + 5] >> 5
-            header = 7 if es[i + 1] & 1 else 9
-            if length < header or i + length > len(es):
+    for pts, es in pes_packets(data, pid):
+        i = 0
+        while pts is not None and i + 8 <= len(es) and es[i:i + 2] == b"\x0b\x77":
+            code = es[i + 4] & 0x3F
+            if es[i + 4] >> 6 or code >> 1 >= len(AC3_KBPS):
+                raise ValueError("only 48 kHz AC-3 sound is supported")
+            size = AC3_KBPS[code >> 1] * 4
+            if i + size > len(es):
                 break  # cut short by the freeze
-            t = None if pts is None else pts + n * AAC_FRAME * CLOCK // AUDIO_RATE
-            out.append((t, bytes(es[i + header:i + length])))
-            i += length
-            n += 1
+            out.append((pts, bytes(es[i:i + size])))
+            pts += AC3_SAMPLES * CLOCK // AC3_RATE
+            i += size
     return out
-
-
-def descriptor(tag, body):
-    return bytes([tag, len(body)]) + body
 
 
 def u32(*v):
@@ -197,82 +200,108 @@ def full(kind, flags, *parts):
     return box(kind, u32(flags), *parts)
 
 
-def stbl_common(sizes, runs, offset):
-    return (full(b"stts", 0, u32(len(runs)), *[u32(*r) for r in runs]),
-            full(b"stsc", 0, u32(1, 1, len(sizes), 1)),
-            full(b"stsz", 0, u32(0, len(sizes), *sizes)),
-            full(b"stco", 0, u32(1, offset)))
-
-
-def run_lengths(durs):
+def sample_tables(stsd, sizes, durs, keys, chunks):
+    """The stbl box. chunks is [(file offset, number of samples)]."""
     runs = []
     for d in durs:
         if runs and runs[-1][1] == d:
             runs[-1][0] += 1
         else:
             runs.append([1, d])
-    return runs
+    per_chunk = []
+    for i, (_, n) in enumerate(chunks):
+        if not per_chunk or per_chunk[-1][1] != n:
+            per_chunk.append((i + 1, n, 1))
+    return box(b"stbl",
+               full(b"stsd", 0, u32(1), stsd),
+               full(b"stts", 0, u32(len(runs)), *[u32(*r) for r in runs]),
+               full(b"stss", 0, u32(len(keys), *keys)) if keys else b"",
+               full(b"stsc", 0, u32(len(per_chunk)), *[u32(*c) for c in per_chunk]),
+               full(b"stsz", 0, u32(0, len(sizes), *sizes)),
+               full(b"stco", 0, u32(len(chunks), *[c[0] for c in chunks])))
 
 
-MATRIX = u32(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
+def track(number, handler, header, stbl, rate, length, total, volume=0, size=(0, 0), edits=b""):
+    """length is in units of rate, total in units of CLOCK."""
+    matrix = u32(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
+    minf = box(b"minf", header,
+               box(b"dinf", full(b"dref", 0, u32(1), full(b"url ", 1))), stbl)
+    mdia = box(b"mdia", full(b"mdhd", 0, u32(0, 0, rate, length, 0x55C40000)),
+               full(b"hdlr", 0, u32(0), handler, bytes(12), b"tv-replay\0"), minf)
+    tkhd = full(b"tkhd", 3, u32(0, 0, number, 0, total, 0, 0, 0, volume << 16), matrix,
+                u32(size[0] << 16, size[1] << 16))
+    return box(b"trak", tkhd, edits, mdia)
 
 
-def video_trak(sizes, keys, durs, sps, pps, width, height, offset):
-    total = sum(durs)
+def video_track(sizes, durs, keys, chunks, sps, pps):
+    width, height = picture_size(sps)
     avcc = box(b"avcC", bytes([1]) + sps[1:4] + b"\xff\xe1",
                struct.pack(">H", len(sps)), sps,
                b"\1", struct.pack(">H", len(pps)), pps)
     avc1 = box(b"avc1", bytes(6), struct.pack(">H", 1), bytes(16),
                struct.pack(">HH", width, height), u32(0x480000, 0x480000, 0),
                struct.pack(">H", 1), bytes(32), struct.pack(">Hh", 24, -1), avcc)
-    stts, stsc, stsz, stco = stbl_common(sizes, run_lengths(durs), offset)
-    stbl = box(b"stbl", full(b"stsd", 0, u32(1), avc1), stts,
-               full(b"stss", 0, u32(len(keys), *keys)), stsc, stsz, stco)
-    minf = box(b"minf", full(b"vmhd", 1, bytes(8)),
-               box(b"dinf", full(b"dref", 0, u32(1), full(b"url ", 1))), stbl)
-    mdia = box(b"mdia", full(b"mdhd", 0, u32(0, 0, CLOCK, total, 0x55C40000)),
-               full(b"hdlr", 0, u32(0), b"vide", bytes(12), b"video\0"), minf)
-    return box(b"trak", full(b"tkhd", 3, u32(0, 0, 1, 0, total, 0, 0, 0, 0), MATRIX,
-                             u32(width << 16, height << 16)), mdia)
+    total = sum(durs)
+    return track(1, b"vide", full(b"vmhd", 1, bytes(8)),
+                 sample_tables(avc1, sizes, durs, keys, chunks),
+                 CLOCK, total, total, size=(width, height))
 
 
-def audio_trak(sizes, delay, offset):
-    """AAC LC 48 kHz stereo; delay is in movie (90 kHz) units."""
-    media = len(sizes) * AAC_FRAME
-    shown = media * CLOCK // AUDIO_RATE
-    asc = bytes([0x11, 0x90])  # AAC LC, 48 kHz, 2 channels
-    dcd = descriptor(4, bytes([0x40, 0x15]) + bytes(3) + u32(0, 0) + descriptor(5, asc))
-    esd = descriptor(3, bytes(3) + dcd + descriptor(6, b"\2"))
-    mp4a = box(b"mp4a", bytes(6), struct.pack(">H", 1), bytes(8),
-               struct.pack(">HHHH", 2, 16, 0, 0), u32(AUDIO_RATE << 16),
-               full(b"esds", 0, esd))
-    stts, stsc, stsz, stco = stbl_common(sizes, [[len(sizes), AAC_FRAME]], offset)
-    stbl = box(b"stbl", full(b"stsd", 0, u32(1), mp4a), stts, stsc, stsz, stco)
-    minf = box(b"minf", full(b"smhd", 0, bytes(4)),
-               box(b"dinf", full(b"dref", 0, u32(1), full(b"url ", 1))), stbl)
-    mdia = box(b"mdia", full(b"mdhd", 0, u32(0, 0, AUDIO_RATE, media, 0x55C40000)),
-               full(b"hdlr", 0, u32(0), b"soun", bytes(12), b"sound\0"), minf)
-    edits = []
-    if delay > 0:
-        edits.append(u32(delay, 0xFFFFFFFF, 0x10000))  # empty edit
-    edits.append(u32(shown, 0, 0x10000))
-    edts = box(b"edts", full(b"elst", 0, u32(len(edits)), *edits))
-    tkhd = full(b"tkhd", 3, u32(0, 0, 2, 0, delay + shown, 0, 0, 0),
-                struct.pack(">HH", 0x0100, 0), MATRIX, u32(0, 0))
-    return box(b"trak", tkhd, edts, mdia), delay + shown
+def audio_track(sizes, durs, chunks, frame, delay):
+    """delay is how long after the first picture the sound starts, in CLOCK."""
+    bits = int.from_bytes(frame[4:8], "big")
+    bsid, bsmod, acmod = bits >> 19 & 0x1F, bits >> 16 & 7, bits >> 13 & 7
+    skip = 2 * ((acmod & 1 and acmod != 1) + bool(acmod & 4) + (acmod == 2))
+    lfe = bits >> (12 - skip) & 1
+    dac3 = bsid << 17 | bsmod << 14 | acmod << 11 | lfe << 10 | (frame[4] & 0x3F) >> 1 << 5
+    channels = (2, 1, 2, 3, 3, 4, 4, 5)[acmod] + lfe
+    entry = box(b"ac-3", bytes(6), struct.pack(">H", 1), bytes(8),
+                struct.pack(">HHI", channels, 16, 0), u32(AC3_RATE << 16),
+                box(b"dac3", dac3.to_bytes(3, "big")))
+    length = sum(durs)
+    total = length * CLOCK // AC3_RATE
+    edits = box(b"edts", full(b"elst", 0, u32(2), u32(delay, 0xFFFFFFFF, 0x10000),
+                              u32(total, 0, 0x10000))) if delay else b""
+    return track(2, b"soun", full(b"smhd", 0, u32(0)),
+                 sample_tables(entry, sizes, durs, [], chunks),
+                 AC3_RATE, length, delay + total, volume=0x100, edits=edits)
 
 
-def build_moov(video, audio, offsets):
-    vtrak = video_trak(*video, offsets[0])
-    total = sum(video[2])
-    traks = [vtrak]
-    if audio:
-        atrak, alen = audio_trak(*audio, offsets[1])
-        traks.append(atrak)
-        total = max(total, alen)
+def build_moov(total, tracks):
+    matrix = u32(0x10000, 0, 0, 0, 0x10000, 0, 0, 0, 0x40000000)
     mvhd = full(b"mvhd", 0, u32(0, 0, CLOCK, total, 0x10000, 0x01000000, 0, 0),
-                MATRIX, bytes(24), u32(len(traks) + 1))
-    return box(b"moov", mvhd, *traks)
+                matrix, bytes(24), u32(len(tracks) + 1))
+    return box(b"moov", mvhd, *tracks)
+
+
+def interleave(tracks):
+    """Orders samples in the file so that a player never has to seek.
+
+    tracks is [(samples, start times)]. Returns the samples in file order and,
+    per track, its chunks as [(offset from the first sample, number of samples)].
+    """
+    out, chunks, pos, next_up = [], [[] for _ in tracks], 0, [0] * len(tracks)
+    until = CLOCK
+    while any(i < len(t[0]) for i, t in zip(next_up, tracks)):
+        for k, (samples, starts) in enumerate(tracks):
+            first = i = next_up[k]
+            while i < len(samples) and starts[i] < until:
+                i += 1
+            if i > first:
+                chunks[k].append((pos, i - first))
+                out += samples[first:i]
+                pos += sum(map(len, samples[first:i]))
+                next_up[k] = i
+        until += CLOCK
+    return out, chunks
+
+
+def starts_of(durs):
+    out, t = [], 0
+    for d in durs:
+        out.append(t)
+        t += d
+    return out
 
 
 def convert(src, dst):
@@ -281,7 +310,7 @@ def convert(src, dst):
     video_pid, audio_pid = find_pids(data)
     samples, times, keys = [], [], []
     sps = pps = None
-    for pts, es in pictures(data, video_pid)[:-1]:
+    for pts, es in pes_packets(data, video_pid)[:-1]:
         units, key = [], False
         for nal in nals(es):
             kind = nal[0] & 0x1F
@@ -301,44 +330,49 @@ def convert(src, dst):
     if not samples:
         raise ValueError("no keyframe found")
 
-    width, height = picture_size(sps)
     durs = durations(times)
-    sizes = [len(s) for s in samples]
+    total = sum(durs)
+    tracks = [(samples, starts_of(durs))]
 
-    # Audio inside the video's span, aligned by PTS.
-    audio, asamples = None, []
-    t0 = times[0]
-    if audio_pid is not None and t0 is not None:
-        end = t0 + sum(durs)
-        frames = [(t, a) for t, a in adts_frames(pictures(data, audio_pid))
-                  if t is not None and t0 <= t and t + AAC_FRAME * CLOCK // AUDIO_RATE <= end]
-        if frames:
-            asamples = [a for _, a in frames]
-            audio = ([len(a) for a in asamples], frames[0][0] - t0)
+    sound, sound_durs, delay = [], [], 0
+    if audio_pid is not None and times[0] is not None:
+        kept = [(pts - times[0], frame) for pts, frame in ac3_frames(data, audio_pid)
+                if 0 <= pts - times[0] < total]
+        if kept:
+            at = [t for t, _ in kept]
+            sound = [frame for _, frame in kept]
+            delay = at[0]
+            # Back-to-back frames, unless the timestamps show a real gap.
+            for a, b in zip(at, at[1:]):
+                step = round((b - a) * AC3_RATE / CLOCK)
+                sound_durs.append(step if step > AC3_SAMPLES + 8 else AC3_SAMPLES)
+            sound_durs.append(AC3_SAMPLES)
+            tracks.append((sound, at))
 
+    ordered, chunks = interleave(tracks)
     ftyp = box(b"ftyp", b"isom", u32(0x200), b"isomiso2avc1mp41")
-    video = (sizes, keys, durs, sps, pps, width, height)
 
-    def moov(offsets):
-        return build_moov(video, audio, offsets)
+    def moov(offset):
+        at = [[(offset + pos, n) for pos, n in c] for c in chunks]
+        boxes = [video_track([len(x) for x in samples], durs, keys, at[0], sps, pps)]
+        if sound:
+            boxes.append(audio_track([len(x) for x in sound], sound_durs, at[1], sound[0], delay))
+        return build_moov(total, boxes)
 
-    head = len(ftyp) + len(moov((0, 0))) + 8
-    offsets = (head, head + sum(sizes))
+    offset = len(ftyp) + len(moov(0)) + 8
     part = dst + ".part"
     try:
         with open(part, "wb") as f:
-            f.write(ftyp + moov(offsets)
-                    + u32(sum(sizes) + sum(len(a) for a in asamples) + 8) + b"mdat")
-            f.writelines(samples)
-            f.writelines(asamples)
+            f.write(ftyp + moov(offset) + u32(sum(map(len, ordered)) + 8) + b"mdat")
+            f.writelines(ordered)
         os.replace(part, dst)
     except BaseException:
         if os.path.exists(part):
             os.remove(part)
         raise
     print("%s: %dx%d, %d frames, %.2f s, %s" % (
-        dst, width, height, len(samples), sum(durs) / CLOCK,
-        "%d AAC frames" % len(asamples) if asamples else "no audio"))
+        (dst,) + picture_size(sps) + (len(samples), total / CLOCK,
+        "%.2f s of sound" % (sum(sound_durs) / AC3_RATE) if sound else "no sound")))
 
 
 if __name__ == "__main__":

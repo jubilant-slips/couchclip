@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TV Replay</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+/* The window is an overlay: whatever is playing shows through around the card. */
+html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font-family:'LG Smart UI',sans-serif;color:#f4f1ea;cursor:default}
+/* Top right: clear of subtitles, and of most scores and player controls. */
+#card{position:absolute;right:48px;top:48px;width:289px;padding:14px 14px 12px;border-radius:20px;background:#15171a;text-align:center;
+  opacity:0;transform:translateY(-16px);transition:opacity .18s ease-out,transform .18s ease-out}
+.on #card{opacity:1;transform:none}
+/* 9 pixels to a dot (25 and a margin of 2 either side), to scan from the sofa. */
+#code{display:block;width:261px;height:261px;border-radius:10px}
+#title{font-size:28px;font-weight:600;line-height:1.25;margin-top:10px}
+#message{font-size:24px;line-height:1.3;color:#b9b6ae}
+.brief #card{width:auto;padding:14px 28px;border-radius:40px}
+.brief #code,.brief #message{display:none}
+.brief #title{margin:0}
+.problem #card{width:560px;padding:26px 32px;text-align:left}
+.problem #code{display:none}
+.problem #title{font-size:32px;margin:0 0 6px}
+</style>
+</head>
+<body>
+<div id="card">
+  <svg id="code" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="title"></div>
+  <div id="message"></div>
+</div>
+<script src="qr.js"></script>
+<script>
+/*
+ * Opened by a remote button. First it asks the clip server (server.py) to hold
+ * on to the buffer as it is, and only then draws the card, so the card is never
+ * in the clip. The server saves the last minute without another press; the phone
+ * that scans the code picks the length (phone.html).
+ *
+ * The window has the remote while it is up, so any button puts the card away, and
+ * it never stays long. Nothing is lost: the clip is listed on the phone later.
+ *
+ * Starting the app takes the TV seconds, so the clip server loads it ahead of
+ * the press, without a window. The press then arrives as a relaunch.
+ *
+ * Strict ES5, for older TVs.
+ */
+(function () {
+  var API = 'http://127.0.0.1:8095/api/';
+  var BACK = { 461: 1, 8: 1 };
+  var SHOWN_MS = 15000, BRIEF_MS = 1500, PROBLEM_MS = 8000;
+  var PROBLEMS = {
+    off: ['Nothing to save', 'The replay recorder is not running. Check that PicCap is on.'],
+    full: ['The TV is out of space', 'Delete clips from your phone or remove an app, then try again.'],
+    none: ['TV Replay is not running', 'Its clip server did not answer. Restart the TV, then try again.'],
+    failed: ['The clip was not saved', 'Something went wrong on the TV. Press the button to try again.']
+  };
+  var token = '', saved = false, away = false, ended = false, closing = false;
+  var timer = null, poll = null, waiting = false, pressedAt = 0;
+
+  function $(id) { return document.getElementById(id); }
+  function ask(what, body, ms, cb) {
+    var x = new XMLHttpRequest(), done = false;
+    function end(status, text) {
+      if (done) return;
+      done = true;
+      var j = null;
+      try { j = JSON.parse(text); } catch (e) {}
+      cb(status === 200 && j ? j : null, j && j.error ? j.error : status ? 'failed' : 'none');
+    }
+    x.open('POST', API + what, true);
+    x.timeout = ms;
+    x.onload = function () { end(x.status, x.responseText); };
+    x.onerror = x.ontimeout = function () { end(0, ''); };
+    x.send(JSON.stringify(body));
+  }
+
+  function show(look, title, message) {
+    $('title').textContent = title;
+    $('message').textContent = message || '';
+    document.body.className = 'on ' + look;
+  }
+  function closeAfter(ms) {
+    clearTimeout(timer);
+    timer = setTimeout(close, ms);
+  }
+  function close() {
+    if (closing) return;
+    closing = true;
+    clearInterval(poll);
+    document.body.className = document.body.className.replace('on ', '');
+    // Tells the server to load the app again for the next press.
+    ask('done', {}, 2000, function () {});
+    setTimeout(function () { window.close(); }, 350);
+  }
+  // The last thing the card says before it closes by itself.
+  function end(look, title, message, ms) {
+    if (ended || closing) return;
+    ended = true;
+    clearInterval(poll);
+    show(look, title, message);
+    closeAfter(ms);
+  }
+  function problem(code) {
+    var p = PROBLEMS[code] || PROBLEMS.failed;
+    end('problem', p[0], p[1], PROBLEM_MS);
+  }
+  // Waits for the clip, so that "Saved" is never said too early.
+  function putAway() {
+    if (ended) return close();
+    if (!token) return;
+    away = true;
+    if (saved) end('brief', 'Saved for later', '', BRIEF_MS);
+    else show('brief', 'Saving');
+  }
+
+  function look() {
+    ask('status', { token: token }, 5000, function (r, why) {
+      if (ended || closing) return;
+      if (!r) return problem(why);
+      if (r.error) return problem(r.error);
+      if (r.opened) return end('brief', 'On your phone', '', BRIEF_MS);
+      if (!r.ready || saved) return;
+      saved = true;
+      if (away) return putAway();
+      show('', 'Saved', 'OK to close');
+      clearTimeout(timer);
+      timer = setTimeout(putAway, SHOWN_MS);
+    });
+  }
+
+  function press() {
+    waiting = false;
+    pressedAt = Date.now();
+    ask('press', {}, 8000, function (r, why) {
+      if (!r) return problem(why);
+      token = r.token;
+      if (!r.url || !qrDraw($('code'), r.url)) $('code').style.display = 'none';
+      show('', 'Saving', 'OK to close');
+      closeAfter(90000);
+      poll = setInterval(look, 700);
+    });
+  }
+  function preloaded() {
+    try { return !!JSON.parse((window.webOSSystem || window.PalmSystem).launchParams).preload; } catch (e) { return false; }
+  }
+
+  document.addEventListener('keydown', function (e) {
+    e.preventDefault();
+    if (BACK[e.keyCode]) close();
+    else putAway();
+  }, true);
+  document.addEventListener('click', putAway);
+  document.addEventListener('webOSRelaunch', function () {
+    if (waiting) return press();
+    // The button again puts the card away. Not when it was only pressed twice.
+    if (Date.now() - pressedAt > 2000) putAway();
+  });
+  if (preloaded()) waiting = true;
+  else press();
+})();
+</script>
+</body>
+</html>

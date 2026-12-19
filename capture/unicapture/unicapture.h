@@ -94,6 +94,10 @@ typedef struct _unicapture_state {
     bool ui_capture_running;
     bool video_capture_running;
 
+    double source_fps; // of the video playing, 0 when not known; set from any thread
+    pthread_mutex_t video_lock; // held while a video frame is in use, and to stop the capture
+    uint64_t video_restarted; // when, us
+
     bool vsync_thread_running;
     pthread_t vsync_thread;
     pthread_mutex_t vsync_lock;
@@ -109,6 +113,7 @@ typedef struct _unicapture_state {
     // buffer, and frames are scaled down to out_width x out_height before the
     // ambient (hyperion) blend so capture can run at replay resolution.
     struct _replay_state* replay;
+    int ui_interval; // with replay: grab the UI layer every N frames
     int out_width;
     int out_height;
 

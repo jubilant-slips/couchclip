@@ -59,6 +59,13 @@
 
 ## Update 2026-12-18: live tests
 
+These are about 0.2.1, which recorded AAC sound through the TV's `libavcodec`
+(`capture/unicapture/audio.c` in commit `5571e99`). The recorder in use now records
+AC-3 with `arecord` and GStreamer instead, see the README. AAC would play with
+sound in Chrome too, so that code is worth another look. Since then the clips also
+play on a phone, the app is installed on the TV, one press gives every length, and
+a refused capture reports an error.
+
 ### What works in 0.2.1 (6-minute run, YouTube playing, PicCap replaced)
 
 | | Result |
