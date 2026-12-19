@@ -21,7 +21,7 @@ int main(int argc, char** argv)
     const size_t y_size = (size_t)w * h;
     replay_config_t cfg = {
         .width = w, .height = h, .fps = fps, .bitrate = 4000000, .seconds = 60,
-        .segment_seconds = 2, .ui_interval = 1, .dir = argv[1], .encoder_opts = "",
+        .segment_seconds = 2, .dir = argv[1], .encoder_opts = "",
         .pipeline = strcmp(argv[7], "discard") == 0 ? "exec cat > /dev/null" : "",
         .audio_device = argc > 8 ? argv[8] : NULL,
     };

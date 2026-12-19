@@ -26,7 +26,6 @@ typedef struct _replay_config {
     int bitrate; // bits per second, e.g. 4000000
     int seconds; // how many seconds to keep, e.g. 60
     int segment_seconds; // segment length, e.g. 2
-    int ui_interval; // refresh the UI layer every N offered frames (1 = every frame)
     const char* dir; // segment directory, e.g. /tmp/tvreplay
     const char* encoder_opts; // extra rvenc properties, may be empty
     const char* pipeline; // full gst-launch pipeline override, may be empty

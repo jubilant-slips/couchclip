@@ -203,7 +203,6 @@ int service_start(service_t* service)
             .bitrate = s->replay_bitrate,
             .seconds = s->replay_seconds,
             .segment_seconds = s->replay_segment_seconds,
-            .ui_interval = s->replay_ui_interval,
             .dir = s->replay_dir,
             .encoder_opts = s->replay_encoder_opts,
             .pipeline = s->replay_pipeline,
@@ -216,6 +215,7 @@ int service_start(service_t* service)
         }
     }
     service->unicapture.replay = service->replay;
+    service->unicapture.ui_interval = service->settings->replay_ui_interval;
 
     service->running = true;
     int res = unicapture_start(&service->unicapture);

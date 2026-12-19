@@ -45,7 +45,6 @@ struct _replay_state {
     bool box_has_video;
     bool box_ui_new;
     uint64_t box_seq;
-    uint64_t offer_count;
 
     // Owned by the replay thread.
     uint8_t* work_video;
@@ -98,11 +97,8 @@ void replay_offer(replay_state_t* this, const frame_info_t* video, const frame_i
         return;
     }
 
-    bool want_ui = ui != NULL && ui->pixel_format == PIXFMT_ARGB
-        && (this->offer_count % (uint64_t)this->cfg.ui_interval) == 0;
+    bool want_ui = ui != NULL && ui->pixel_format == PIXFMT_ARGB;
     bool have_video = video != NULL && video->pixel_format != PIXFMT_INVALID;
-
-    this->offer_count++;
 
     if (!want_ui && !have_video) {
         return;
@@ -553,9 +549,6 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     }
 
     this->cfg = *cfg;
-    if (this->cfg.ui_interval < 1) {
-        this->cfg.ui_interval = 1;
-    }
     snprintf(this->dir, sizeof(this->dir), "%s", cfg->dir);
     snprintf(this->encoder_opts, sizeof(this->encoder_opts), "%s", cfg->encoder_opts ? cfg->encoder_opts : "");
     this->cfg.dir = this->dir;
@@ -608,8 +601,8 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     }
     this->running = true;
 
-    INFO("replay: %dx%d@%d, %d bps, %d s in %s, UI every %d frame(s)",
-        cfg->width, cfg->height, cfg->fps, cfg->bitrate, cfg->seconds, this->dir, this->cfg.ui_interval);
+    INFO("replay: %dx%d@%d, %d bps, %d s in %s",
+        cfg->width, cfg->height, cfg->fps, cfg->bitrate, cfg->seconds, this->dir);
     DBG("replay: pipeline: %s", this->pipeline);
 
     if (pthread_create(&this->thread, NULL, replay_run, this) != 0) {

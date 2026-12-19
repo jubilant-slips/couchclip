@@ -27,7 +27,7 @@ int main(void)
 
     replay_config_t cfg = {
         .width = w, .height = h, .fps = 30, .bitrate = 1000000,
-        .seconds = 10, .segment_seconds = 2, .ui_interval = 3,
+        .seconds = 10, .segment_seconds = 2,
         .dir = dir, .encoder_opts = "", .pipeline = pipeline,
     };
 

@@ -6,7 +6,7 @@
   "replay-bitrate": 4000000,
   "replay-seconds": 60,
   "replay-segment-seconds": 2,
-  "replay-ui-interval": 1,
+  "replay-ui-interval": 3,
   "replay-dir": "/tmp/tvreplay",
   "replay-encoder-opts": "",
   "replay-pipeline": "",

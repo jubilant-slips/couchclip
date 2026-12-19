@@ -109,6 +109,7 @@ typedef struct _unicapture_state {
     // buffer, and frames are scaled down to out_width x out_height before the
     // ambient (hyperion) blend so capture can run at replay resolution.
     struct _replay_state* replay;
+    int ui_interval; // with replay: grab the UI layer every N frames
     int out_width;
     int out_height;
 

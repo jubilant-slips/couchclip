@@ -22,7 +22,7 @@ int main(int argc, char** argv)
 
     replay_config_t cfg = {
         .width = w, .height = h, .fps = 30, .bitrate = 1000000, .seconds = 60,
-        .segment_seconds = 2, .ui_interval = 1, .dir = dir, .encoder_opts = "", .pipeline = "",
+        .segment_seconds = 2, .dir = dir, .encoder_opts = "", .pipeline = "",
         .audio_device = strcmp(argv[4], "audio") == 0 ? "hw:0,10" : NULL,
     };
     char built[2048], pipeline[2048];

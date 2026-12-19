@@ -34,7 +34,7 @@ Replay is off unless `"replay": true` is in PicCap's config
 or `--replay` is passed on the command line. Other keys, with defaults:
 `replay-width` 1280, `replay-height` 720, `replay-fps` 30, `replay-bitrate`
 4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
-1 (refresh the UI layer every N frames), `replay-dir` `/tmp/tvreplay`,
+3 (refresh the UI layer every N frames), `replay-dir` `/tmp/tvreplay`,
 `replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
 `gst-launch` override).
 
@@ -47,6 +47,11 @@ next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
 | 720p60 | 54 fps, 13 ms | refused |
 | 1080p30 | 26 fps, 28 ms | refused |
 | 1080p60 | 15 fps, 30 ms | refused |
+
+With real video, sound and the lights on, 720p30 runs at 30 fps and keeps the TV
+about 60% busy. Reading frames out of graphics memory is the expensive part: a
+720p UI grab takes 7 ms plus 13 ms to copy, so it is done every third frame and
+the copy is spread over those three frames. Video costs under 1 ms per frame.
 
 The engine can only open `libvtcapture` from PicCap's install path; from anywhere
 else it cannot capture the video layer.
@@ -82,7 +87,7 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 
 ## Status
 
-Prototype. Tested on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75:
-`rvenc` encodes 720p at about 43 fps; CPU video+UI blend at 720p reached about
-15 fps in a single thread, which is why replay blends on its own thread.
-On-TV validation of this build is pending.
+Prototype. Works on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75: 720p30
+with sound, next to HyperHDR, in runs of under a minute. Not checked yet: long
+runs, HDMI and protected sources, Bluetooth sound, and sound/picture offset on
+the TV itself.
