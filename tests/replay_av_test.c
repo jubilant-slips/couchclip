@@ -65,7 +65,7 @@ int main(int argc, char** argv)
     }
 
     char cmd[512];
-    snprintf(cmd, sizeof(cmd), "TVREPLAY_DIR=%s tools/tvreplay-save.sh %s > %s/clip.txt", dir, argv[3], dir);
+    snprintf(cmd, sizeof(cmd), "COUCHCLIP_DIR=%s tools/couchclip-save.sh %s > %s/clip.txt", dir, argv[3], dir);
     const int saved = system(cmd);
     replay_stop(r);
     free(buf);

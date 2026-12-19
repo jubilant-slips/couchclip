@@ -1,14 +1,14 @@
 #pragma once
 
 /*
- * tv-replay: rolling "save the last N seconds" buffer.
+ * couchclip: rolling "save the last N seconds" buffer.
  *
  * The capture thread offers every raw video/UI frame it acquires. The replay
  * thread blends them at the replay resolution on its own core and pipes NV12
  * into a GStreamer child process that encodes with the TV's hardware encoder,
  * optionally together with the TV's sound (replay_audio.h),
  * and writes short MPEG-TS segments to a RAM-backed directory. Saving a clip
- * is done out of process (see tools/tvreplay-save.sh).
+ * is done out of process (see tools/couchclip-save.sh).
  *
  * The capture thread never waits for the replay thread: offers only copy into
  * a single-slot mailbox and overwrite whatever was not picked up yet, so the
@@ -26,7 +26,7 @@ typedef struct _replay_config {
     int bitrate; // bits per second, e.g. 4000000
     int seconds; // how many seconds to keep, e.g. 60
     int segment_seconds; // segment length, e.g. 2
-    const char* dir; // segment directory, e.g. /tmp/tvreplay
+    const char* dir; // segment directory, e.g. /tmp/couchclip
     const char* encoder_opts; // extra rvenc properties, may be empty
     const char* pipeline; // full gst-launch pipeline override, may be empty
     const char* audio_device; // ALSA capture device, e.g. hw:0,10; NULL or empty = no sound

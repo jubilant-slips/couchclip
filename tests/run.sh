@@ -1,7 +1,7 @@
 #!/bin/sh
 # Host tests, run in tests/Dockerfile (takes about a minute):
-#   docker build -t tv-replay-hosttest tests
-#   docker run --rm -v "$PWD:/work:ro" -w /work tv-replay-hosttest tests/run.sh
+#   docker build -t couchclip-hosttest tests
+#   docker run --rm -v "$PWD:/work:ro" -w /work couchclip-hosttest tests/run.sh
 set -eu
 T=$(mktemp -d)
 CC="gcc -std=gnu11 -O2 -Wall -Wextra -Icapture/src -Icapture/unicapture"

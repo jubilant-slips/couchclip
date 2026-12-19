@@ -3,15 +3,15 @@
 #include <pbnjson.h>
 #include <stdbool.h>
 
-// TV Replay runs as a service of its own. Built with -DPICCAP=ON, the engine takes
+// CouchClip runs as a service of its own. Built with -DPICCAP=ON, the engine takes
 // the place of the one inside PicCap instead, under PicCap's name.
-#ifdef TVREPLAY_PICCAP
+#ifdef COUCHCLIP_PICCAP
 #define SERVICE_NAME "org.webosbrew.piccap.service"
 #define SETTINGS_PERSISTENCE_PATH "/media/developer/apps/usr/palm/services/org.webosbrew.piccap.service/config.json"
 #else
-#define SERVICE_NAME "org.tvreplay.app.service"
+#define SERVICE_NAME "org.couchclip.app.service"
 // Outside the service's folder, which is replaced on every update.
-#define SETTINGS_PERSISTENCE_PATH "/media/developer/tvreplay/config.json"
+#define SETTINGS_PERSISTENCE_PATH "/media/developer/couchclip/config.json"
 #endif
 
 // Settings stored in config.json file
@@ -42,7 +42,7 @@ typedef struct _settings_t {
     bool no_hdr;
     bool no_powerstate;
 
-    // tv-replay: rolling "save the last N seconds" buffer
+    // couchclip: rolling "save the last N seconds" buffer
     bool replay_enabled;
     int replay_width;
     int replay_height;

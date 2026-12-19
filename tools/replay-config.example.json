@@ -7,7 +7,7 @@
   "replay-seconds": 60,
   "replay-segment-seconds": 2,
   "replay-ui-interval": 3,
-  "replay-dir": "/tmp/tvreplay",
+  "replay-dir": "/tmp/couchclip",
   "replay-encoder-opts": "",
   "replay-pipeline": "",
   "replay-audio": false,

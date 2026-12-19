@@ -15,11 +15,11 @@ import setup  # noqa: E402
 
 T = tempfile.mkdtemp()
 BIN = T + "/bin"
-setup.ROOT, setup.HERE = T + "/tvreplay", T + "/tvreplay/app"
+setup.ROOT, setup.HERE = T + "/couchclip", T + "/couchclip/app"
 setup.ENGINE, setup.CONFIG = setup.ROOT + "/engine", setup.ROOT + "/config.json"
 setup.PICCAP_OFF = setup.ROOT + "/piccap-off"
 setup.INSTALL_ERROR = setup.ROOT + "/install-error.txt"
-setup.HOOK = T + "/init.d/70-tvreplay"
+setup.HOOK = T + "/init.d/70-couchclip"
 setup.APPS, setup.SERVICES = T + "/applications/", T + "/services/"
 setup.ELEVATE = T + "/elevate-service"
 setup.PICCAP = setup.SERVICES + "org.webosbrew.piccap.service"
@@ -30,6 +30,7 @@ TARGET = setup.PICCAP + "/piccapautostart"
 started = []
 asked = 0  # the lights connect a moment after the recorder starts
 refuse = False  # the TV refuses the capture
+capturing = False  # PicCap, while it runs
 
 
 def script(path, text):
@@ -58,7 +59,7 @@ def ipk_files(path):
 
 
 def luna(uri, params, until):
-    global asked
+    global asked, capturing
     if uri.endswith("dev/install"):
         for name, (mode, data) in ipk_files(params["ipkUrl"]).items():
             path = T + name.replace("./usr/palm", "")
@@ -72,9 +73,13 @@ def luna(uri, params, until):
         shutil.rmtree(OURS)
         return "{}"
     if "piccap" in uri:
+        if not setup.running(setup.PICCAP):
+            capturing = piccap()["autostart"]
+        if uri.endswith("/start"):
+            capturing = True
         run_engine(setup.PICCAP)
-        return "{}"
-    if setup.piccap_running():
+        return json.dumps({"isRunning": capturing}) + "\r\n"
+    if setup.running(setup.PICCAP) and capturing:
         raise AssertionError("both captures at once")
     asked = asked + 1 if setup.running(OURS) else 0
     run_engine(OURS)
@@ -93,6 +98,16 @@ def attempt(*args):
     except SystemExit as e:
         return out.getvalue(), str(e.code)
     return out.getvalue(), None
+
+
+def piccap():
+    with open(setup.PICCAP + "/config.json") as f:
+        return json.load(f)
+
+
+def ask_piccap():
+    """As Glasshouse does: this starts its service, and tells whether it captures."""
+    return json.loads(setup.luna("luna://%s/status" % setup.PICCAP_SERVICE, {}, None))["isRunning"]
 
 
 def config():
@@ -137,15 +152,14 @@ try:
     with open(setup.INSTALL_ERROR) as f:  # kept for a report
         assert "encoder" in f.read()
     script(BIN + "/gst-launch-1.0", "exit 0")
-    run_engine(setup.PICCAP)
     os.symlink(TARGET, setup.PICCAP_BOOT)
-    assert "PicCap is on" in attempt()[1]
-    assert setup.piccap_running() and not os.path.exists(OURS) and not os.path.exists(setup.CONFIG)
+    assert ask_piccap() and "PicCap is on" in attempt()[1]
+    assert setup.piccap_capturing() and not os.path.exists(OURS) and not os.path.exists(setup.CONFIG)
 
     # The TV refuses the capture: PicCap is put back.
     refuse = True
     assert "did not start" in attempt(True)[1]
-    assert setup.piccap_running() and os.readlink(setup.PICCAP_BOOT) == TARGET
+    assert setup.piccap_capturing() and os.readlink(setup.PICCAP_BOOT) == TARGET and piccap() == piccap_config
     assert not setup.running(OURS) and not os.path.exists(setup.HOOK) and not os.path.exists(setup.PICCAP_OFF)
     refuse = False
 
@@ -155,10 +169,10 @@ try:
         assert why is None and "lights: connected to 127.0.0.1" in out, (out, why)
         assert not os.path.exists(setup.INSTALL_ERROR)
         assert config() == dict(piccap_config, replay=True, autostart=True)
-        assert setup.running(OURS) and not setup.piccap_running() and not os.path.lexists(setup.PICCAP_BOOT)
+        assert setup.running(OURS) and not setup.running(setup.PICCAP) and not os.path.lexists(setup.PICCAP_BOOT)
+        assert not ask_piccap() and setup.running(setup.PICCAP), "asking for its status may not start the capture"
         assert os.access(setup.HOOK, os.X_OK)
-    with open(setup.PICCAP + "/config.json") as f:
-        assert json.load(f) == piccap_config
+    assert piccap() == dict(piccap_config, autostart=False)
 
     # An update keeps settings changed since.
     changed = dict(config(), address="10.0.0.9")
@@ -169,11 +183,23 @@ try:
     # Removing turns PicCap back on, and keeps clips and settings.
     with contextlib.redirect_stdout(io.StringIO()):
         setup.remove()
-    assert setup.piccap_running() and os.readlink(setup.PICCAP_BOOT) == TARGET
+    assert setup.piccap_capturing() and os.readlink(setup.PICCAP_BOOT) == TARGET and piccap() == piccap_config
     assert not setup.running(OURS) and not os.path.exists(OURS) and not os.path.exists(setup.HOOK)
 
-    # Without PicCap: only recording, and removing does not bring it on.
+    # What an earlier version left behind brings it back too.
     setup.stop(setup.PICCAP)
+    os.remove(setup.PICCAP_BOOT)
+    setup.piccap_autostart(False)
+    with open(setup.PICCAP_OFF, "w") as f:
+        f.write(TARGET)
+    with contextlib.redirect_stdout(io.StringIO()):
+        setup.piccap_back()
+    assert setup.piccap_capturing() and os.readlink(setup.PICCAP_BOOT) == TARGET and piccap() == piccap_config
+
+    # PicCap off, also when its service runs: only recording, and removing does not bring it on.
+    setup.stop(setup.PICCAP)
+    setup.piccap_autostart(False)
+    assert not ask_piccap()
     os.remove(setup.PICCAP_BOOT)
     os.remove(setup.CONFIG)
     shutil.copytree("app", setup.HERE)
@@ -184,7 +210,7 @@ try:
     assert why is None and "lights" not in out and config() == {"replay": True, "autostart": True}, (out, why)
     with contextlib.redirect_stdout(io.StringIO()):
         setup.remove()
-    assert not setup.piccap_running() and not setup.running(OURS)
+    assert not setup.piccap_capturing() and not setup.running(OURS)
     print("ok   install and remove")
 finally:
     for p in started:

@@ -18,17 +18,18 @@ import traceback
 import urllib.error
 import urllib.request
 
-ROOT = "/media/developer/tvreplay"
+ROOT = "/media/developer/couchclip"
 HERE = ROOT + "/app"
-HOOK = "/var/lib/webosbrew/init.d/70-tvreplay"
+HOOK = "/var/lib/webosbrew/init.d/70-couchclip"
 APPS = "/media/developer/apps/usr/palm/applications/"
 SERVICES = "/media/developer/apps/usr/palm/services/"
-SERVICE = "org.tvreplay.app.service"
+SERVICE = "org.couchclip.app.service"
 ENGINE = ROOT + "/engine"
 CONFIG = ROOT + "/config.json"
-RING = "/tmp/tvreplay"
+RING = "/tmp/couchclip"
 ELEVATE = SERVICES + "org.webosbrew.hbchannel.service/elevate-service"
-PICCAP = SERVICES + "org.webosbrew.piccap.service"
+PICCAP_SERVICE = "org.webosbrew.piccap.service"
+PICCAP = SERVICES + PICCAP_SERVICE
 PICCAP_BOOT = "/var/lib/webosbrew/init.d/piccapautostart"
 INSTALL_ERROR = ROOT + "/install-error.txt"  # for tools/tv-report.sh
 PICCAP_OFF = ROOT + "/piccap-off"  # there while the lights are ours: remove puts PicCap back
@@ -64,8 +65,28 @@ def running(folder):
     return found
 
 
-def piccap_running():
-    return bool(running(PICCAP))
+def piccap_capturing():
+    """Its service may also run and do nothing: anything that asks for its status, like
+    Glasshouse, starts it. Asking here does not, because it already runs."""
+    return bool(running(PICCAP)) and engine_status(PICCAP_SERVICE).get("isRunning", True)
+
+
+def piccap_autostart(want=None):
+    """Whether PicCap's service captures as soon as it runs. Sets it, if want is given."""
+    path = PICCAP + "/config.json"
+    try:
+        with open(path) as f:
+            config = json.load(f)
+    except (OSError, ValueError):
+        return False
+    was = config.get("autostart") is True
+    if want is not None and want != was:
+        config["autostart"] = want
+        with open(path + ".new", "w") as f:
+            json.dump(config, f)
+        shutil.copymode(path, path + ".new")
+        os.replace(path + ".new", path)
+    return was
 
 
 def stop(folder):
@@ -110,7 +131,7 @@ def package(info):
     files.append(("./usr/palm/packages/%s/packageinfo.json" % app,
                   json.dumps({"id": app, "version": ver, "app": app, "loc_name": info["title"],
                               "vendor": info["vendor"], "services": [SERVICE]}).encode()))
-    control = "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: tv-replay\nDescription: %s\n" % (
+    control = "Package: %s\nVersion: %s\nArchitecture: all\nMaintainer: couchclip\nDescription: %s\n" % (
         app, ver, info["title"])
     out = b"!<arch>\n"
     for name, data in (("debian-binary", b"2.0\n"), ("control.tar.gz", tar_gz([("./control", control.encode())])),
@@ -141,12 +162,12 @@ def check_tv(lights):
     except OSError as e:
         out = "no element: %s" % e
     if "no element" in out:
-        sys.exit("this TV does not have the video encoder that TV Replay uses (rvenc)")
+        sys.exit("this TV does not have the video encoder that CouchClip uses (rvenc)")
     if lights and not os.path.exists(PICCAP + "/config.json") and not os.path.exists(CONFIG):
         sys.exit("no PicCap settings found to take over the lights with")
-    if not lights and (piccap_running() or os.path.lexists(PICCAP_BOOT)):
+    if not lights and (piccap_capturing() or piccap_autostart() or os.path.lexists(PICCAP_BOOT)):
         sys.exit("PicCap is on, and the TV lets only one app capture the screen. Either:\n"
-                 "  - install with \"lights\": TV Replay then feeds your lights in PicCap's place, or\n"
+                 "  - install with \"lights\": CouchClip then feeds your lights in PicCap's place, or\n"
                  "  - turn off PicCap and its autostart first, and do without the lights.")
 
 
@@ -165,11 +186,14 @@ def write_config(lights):
 
 
 def piccap_off():
-    """PicCap stays installed, with its settings. It only stops, and no longer starts by itself."""
-    was_on = piccap_running() or os.path.lexists(PICCAP_BOOT)
+    """PicCap stays installed, with its settings. It only stops, and no longer starts by itself:
+    not with the TV, and not when something asks its service for the status."""
+    was_on = piccap_capturing() or piccap_autostart() or os.path.lexists(PICCAP_BOOT)
     if was_on and not os.path.exists(PICCAP_OFF):
         with open(PICCAP_OFF, "w") as f:
-            f.write(os.readlink(PICCAP_BOOT) if os.path.islink(PICCAP_BOOT) else "")
+            json.dump({"boot": os.readlink(PICCAP_BOOT) if os.path.islink(PICCAP_BOOT) else "",
+                       "autostart": piccap_autostart()}, f)
+    piccap_autostart(False)  # first, or it may be started again right after it stops
     if os.path.lexists(PICCAP_BOOT):
         os.remove(PICCAP_BOOT)
     stop(PICCAP)
@@ -179,17 +203,24 @@ def piccap_back():
     if not os.path.exists(PICCAP_OFF):
         return
     with open(PICCAP_OFF) as f:
-        target = f.read()
-    if target and not os.path.lexists(PICCAP_BOOT):
-        os.symlink(target, PICCAP_BOOT)
+        was = f.read()
+    try:
+        was = json.loads(was)
+    except ValueError:  # an earlier version wrote only where the link at boot went
+        was = {"boot": was, "autostart": bool(was)}
+    if was["boot"] and not os.path.lexists(PICCAP_BOOT):
+        os.symlink(was["boot"], PICCAP_BOOT)
     os.remove(PICCAP_OFF)
     if os.path.isdir(PICCAP):
-        luna("luna://org.webosbrew.piccap.service/status", {}, lambda s: s.rstrip().endswith("}"))
+        piccap_autostart(was["autostart"])
+        stop(PICCAP)  # it reads its settings when it starts
+        luna("luna://%s/%s" % (PICCAP_SERVICE, "status" if was["autostart"] else "start"), {},
+             lambda s: s.rstrip().endswith("}"))
         print("PicCap is back on")
 
 
-def engine_status():
-    out = luna("luna://%s/status" % SERVICE, {}, lambda s: s.rstrip().endswith("}"))
+def engine_status(service=SERVICE):
+    out = luna("luna://%s/status" % service, {}, lambda s: s.rstrip().endswith("}"))
     try:
         return json.loads(out[out.index("{"):out.rindex("}") + 1])
     except ValueError:

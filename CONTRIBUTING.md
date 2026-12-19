@@ -4,8 +4,8 @@
 
 This helps most, because only a few models have been tried. Run
 `./install-tv.sh TV_ADDRESS check`, or `report` for everything, and add the result to a
-[new issue](https://github.com/jubilant-slips/tv-replay/issues/new/choose). A TV that
-cannot run TV Replay is worth reporting too. Read a report before you post it: issues
+[new issue](https://github.com/jubilant-slips/couchclip/issues/new/choose). A TV that
+cannot run CouchClip is worth reporting too. Read a report before you post it: issues
 are public.
 
 ## Change something
@@ -16,14 +16,14 @@ and say which TV and webOS version you tried it on, or that you did not.
 The tests need Docker and no TV, and take about a minute:
 
 ```sh
-docker build -t tv-replay-hosttest tests
-docker run --rm -v "$PWD:/work:ro" -w /work tv-replay-hosttest tests/run.sh
+docker build -t couchclip-hosttest tests
+docker run --rm -v "$PWD:/work:ro" -w /work couchclip-hosttest tests/run.sh
 for t in app setup report; do
-  docker run --rm -v "$PWD:/work:ro" -w /work tv-replay-hosttest python3 tests/${t}_test.py
+  docker run --rm -v "$PWD:/work:ro" -w /work couchclip-hosttest python3 tests/${t}_test.py
 done
 ```
 
-[Build](README.md#build) says how to make a package to try on a TV. Pull requests get the
+[Build](docs/reference.md#build) says how to make a package to try on a TV. Pull requests get the
 same tests and a package automatically.
 
 - `capture/` is a fork of [hyperion-webos](https://github.com/webosbrew/hyperion-webos).

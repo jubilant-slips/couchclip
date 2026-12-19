@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Clip server for TV Replay.
+"""Clip server for CouchClip.
 
 The TV app (index.html) asks it to save the last minute, and a phone on the same
 network opens the clip from the link in the QR code. The phone picks the length,
@@ -28,25 +28,25 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from mp4cut import cut
-from setup import SERVICE, luna, piccap_running
+from setup import SERVICE, luna, piccap_capturing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = int(os.environ.get("TVREPLAY_PORT", "8095"))
-RING = os.environ.get("TVREPLAY_DIR", "/tmp/tvreplay")
-CLIPS = os.environ.get("TVREPLAY_CLIPS", "/media/developer/tvreplay/clips")
-SAVE = os.environ.get("TVREPLAY_SAVE", os.path.join(HERE, "tvreplay-save.sh"))
+PORT = int(os.environ.get("COUCHCLIP_PORT", "8095"))
+RING = os.environ.get("COUCHCLIP_DIR", "/tmp/couchclip")
+CLIPS = os.environ.get("COUCHCLIP_CLIPS", "/media/developer/couchclip/clips")
+SAVE = os.environ.get("COUCHCLIP_SAVE", os.path.join(HERE, "couchclip-save.sh"))
 INDEX = os.path.join(CLIPS, ".index.json")
 KEY = os.path.join(CLIPS, ".key")
 TLS = os.path.join(CLIPS, ".tls-%s.pem")  # for one address: private key, certificate, then its authority
 TLS_DAYS = 820  # iPhones refuse more than 825
-APP = "org.tvreplay.app"
+APP = "org.couchclip.app"
 LENGTH = 60  # s saved on each press
 CUTS = ("15", "30", "60")
 # Capitals and digits only: the QR code stays small (see qr.js).
 LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 STALE = 10  # s without a new segment: nothing is being recorded
 MIN_FREE = 200 << 20
-MAX_CLIPS = int(os.environ.get("TVREPLAY_MAX_MB", "0")) << 20  # 0: depends on the TV, see limit()
+MAX_CLIPS = int(os.environ.get("COUCHCLIP_MAX_MB", "0")) << 20  # 0: depends on the TV, see limit()
 LOAD_CHECK = 120  # s between checks that the recorder runs and the app is loaded
 
 lock = threading.Lock()  # guards index
@@ -77,13 +77,13 @@ def store_index():
 
 
 def run_save(*args):
-    env = dict(os.environ, TVREPLAY_DIR=RING, TVREPLAY_CLIPS=CLIPS)
+    env = dict(os.environ, COUCHCLIP_DIR=RING, COUCHCLIP_CLIPS=CLIPS)
     # Cutting a clip gives way to the recording and the lights.
     nice = ["nice", "-n", "10"] if args[0] == "export" else []
     p = subprocess.run(nice + ["sh", SAVE] + [str(a) for a in args],
                        capture_output=True, text=True, timeout=60, env=env)
     if p.returncode:
-        raise RuntimeError(p.stderr.strip() or "tvreplay-save.sh failed")
+        raise RuntimeError(p.stderr.strip() or "couchclip-save.sh failed")
     return p.stdout.strip()
 
 
@@ -121,15 +121,15 @@ def make_certificate(address, path):
             f.write("[req]\ndistinguished_name=name\n[name]\n"
                     "[authority]\nbasicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign\n"
                     "subjectKeyIdentifier=hash\n"
-                    "nameConstraints=critical,permitted;IP:%s/255.255.255.255,permitted;DNS:tv-replay.invalid\n"
+                    "nameConstraints=critical,permitted;IP:%s/255.255.255.255,permitted;DNS:couchclip.invalid\n"
                     "[server]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
                     "extendedKeyUsage=serverAuth\nsubjectAltName=IP:%s\n"
                     "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n" % (address, address))
         new = ["-config", "conf", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-sha256"]
         days = ["-days", str(TLS_DAYS)]
-        openssl("req", "-x509", "-extensions", "authority", "-subj", "/CN=TV Replay (%s)" % address,
+        openssl("req", "-x509", "-extensions", "authority", "-subj", "/CN=CouchClip (%s)" % address,
                 "-keyout", "authority.key", "-out", "authority.pem", *new, *days)
-        openssl("req", "-new", "-subj", "/CN=TV Replay", "-keyout", "server.key", "-out", "server.csr", *new)
+        openssl("req", "-new", "-subj", "/CN=CouchClip", "-keyout", "server.key", "-out", "server.csr", *new)
         openssl("x509", "-req", "-in", "server.csr", "-CA", "authority.pem", "-CAkey", "authority.key",
                 "-set_serial", "0x" + secrets.token_hex(15), "-sha256", "-extfile", "conf", "-extensions", "server",
                 "-out", "server.pem", *days)
@@ -179,7 +179,7 @@ def duration(path):
 
 def press():
     if not recording():
-        raise Problem("piccap" if piccap_running() else "off")
+        raise Problem("piccap" if piccap_capturing() else "off")
     snap = run_save("freeze")
     token = "".join(secrets.choice(LETTERS) for _ in range(14))
     saving.add(token)
@@ -318,7 +318,7 @@ class SecureServer(Server):
 
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
-    server_version = "tvreplay"
+    server_version = "couchclip"
     sys_version = ""
     timeout = 60
 
@@ -395,9 +395,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/icon.png":
             with open(os.path.join(HERE, "assets/icon130.png"), "rb") as f:
                 return self.reply(200, f.read(), "image/png")
-        if path == "/tv-replay.crt" and secure["authority"]:
+        if path == "/couchclip.crt" and secure["authority"]:
             return self.reply(200, secure["authority"].encode(), "application/x-x509-ca-cert",
-                              [("Content-Disposition", 'attachment; filename="tv-replay.crt"')])
+                              [("Content-Disposition", 'attachment; filename="couchclip.crt"')])
         if path == "/r/" + key:
             return self.page(200)
         if path == "/r/%s/clips" % key:
@@ -480,7 +480,7 @@ def keep_ready():
         return luna("luna://" + uri, params, lambda s: s.rstrip().endswith("}"))
     while True:
         try:
-            if not piccap_running():
+            if not piccap_capturing():
                 ask(SERVICE + "/status", {})
             on = '"Active"' in ask("com.webos.service.tvpower/power/getPowerState", {})
             running = ask("com.webos.applicationManager/running", {}) if on else ""

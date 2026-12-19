@@ -1,10 +1,10 @@
 {
-  "id": "org.tvreplay.app",
+  "id": "org.couchclip.app",
   "version": "0.1.0",
-  "vendor": "tv-replay",
+  "vendor": "couchclip",
   "type": "web",
   "main": "index.html",
-  "title": "TV Replay",
+  "title": "CouchClip",
   "icon": "assets/icon80.png",
   "largeIcon": "assets/icon130.png",
   "resolution": "1920x1080",

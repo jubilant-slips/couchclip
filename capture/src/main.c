@@ -74,7 +74,7 @@ static void print_usage()
     printf("  -c, --config=PATH     Absolute path for configfile to load settings. Giving additional runtime arguments will overwrite loaded ones.\n");
     printf("  -d, --dump-frames     Dump raw video frames to /tmp/.\n");
     printf("  -t, --nv12            Send NV12 frames\n");
-    printf("  -R, --replay          Keep a rolling replay buffer (tv-replay; tune with replay-* config keys)\n");
+    printf("  -R, --replay          Keep a rolling replay buffer (couchclip; tune with replay-* config keys)\n");
     printf("\n");
     printf("  -v, --verbose         Enable verbose logging.\n");
     printf("  -h, --help            Print this list of arguments.\n");

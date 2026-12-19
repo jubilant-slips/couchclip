@@ -62,7 +62,7 @@
 These are about 0.2.1, which recorded AAC sound through the TV's `libavcodec`
 (`capture/unicapture/audio.c` in commit `5571e99`). The recorder after it used
 `arecord` and GStreamer's AC-3 encoder, and now encodes AAC again, with AC-3 as the
-fallback, see the README. Since then the clips also
+fallback, see the [reference](reference.md#sound). Since then the clips also
 play on a phone, the app is installed on the TV, one press gives every length, and
 a refused capture reports an error.
 
@@ -118,7 +118,7 @@ it, PicCap's files are untouched, and PicCap is restarted at the end.
 
 - The ambient feed is about 11% slower than PicCap alone. The "acquire" step
   takes 15-17 ms per frame at 720p, against about 2 ms at PicCap's 384x216.
-- `tvreplay-save.sh export` removes its snapshot, so one press gives one length.
+- `couchclip-save.sh export` removes its snapshot, so one press gives one length.
 - `libvtcapture.cpp` returns success when creating the capture driver throws, so
   a refused permission ends in a crash instead of an error message.
 

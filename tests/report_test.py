@@ -8,9 +8,9 @@ import subprocess
 import tempfile
 
 T = tempfile.mkdtemp()
-BIN, D = T + "/bin", T + "/media/developer/tvreplay"
+BIN, D = T + "/bin", T + "/media/developer/couchclip"
 SERVICES = T + "/media/developer/apps/usr/palm/services/"
-OURS = SERVICES + "org.tvreplay.app.service"
+OURS = SERVICES + "org.couchclip.app.service"
 KEY, TOKEN = "aB-_" * 4, "CLIP234" * 2  # made up, as long as real ones
 PRIVATE = ["192.168.7.42", "lamp-server.home", "SERIAL123", "a4:36:c7:01:02:03", "fe80::a636:c7ff:fe01:203",
            "2001:db8:1:2:3:4:5:6", KEY, TOKEN, "NetflixTitle", "HomeWifi", "PRIVATE KEY", ".tls-"]
@@ -25,7 +25,7 @@ def write(path, text, mode=0o644):
 
 
 def run(what, **env):
-    env = dict(os.environ, TVREPLAY_TEST_ROOT=T, PATH=BIN + ":" + os.environ["PATH"], **env)
+    env = dict(os.environ, COUCHCLIP_TEST_ROOT=T, PATH=BIN + ":" + os.environ["PATH"], **env)
     with open("tools/tv-report.sh") as f:  # as ssh does it
         p = subprocess.run(["sh", "-s", what], stdin=f, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                            timeout=60, env=env)
@@ -65,6 +65,12 @@ try:
     assert "This TV has the parts" in out and "PicCap is on" not in out and "Settings" not in out, out
     for value in ("OLED65B4AUA", "K24_ATSC", "10.3.2-33", "33.31.75", "libvtcapture.so.1"):
         assert value in out, (value, out)
+    write(SERVICES + "org.webosbrew.piccap.service/config.json", '{"autostart": false}')
+    assert "PicCap is on" not in run("check")
+    write(SERVICES + "org.webosbrew.piccap.service/config.json", '{"address": "", "autostart": true}')
+    out = run("check")
+    assert "captures when started" in out and "PicCap is on" in out, out
+    os.remove(SERVICES + "org.webosbrew.piccap.service/config.json")
     write(T + "/var/lib/webosbrew/init.d/piccapautostart", "")
     assert "PicCap is on" in run("check")
 
@@ -77,9 +83,9 @@ try:
     write(D + "/clips/replay-20261219-120000-1-60s.mp4", "")
     write(D + "/server.log", "GET /r/%s/clips\nGET /C/%s from 192.168.7.42\nsave: remux failed\n" % (KEY, TOKEN))
     write(D + "/install-error.txt", "the recorder did not start\n")
-    write(T + "/tmp/tvreplay/encoder.log", "ERROR: from element rvenc0: no memory\n")
-    write(T + "/tmp/tvreplay/encoder.log.1", "ERROR: an earlier one, sent to 192.168.7.42\n")
-    write(T + "/tmp/tvreplay/seg000001.ts", "x")
+    write(T + "/tmp/couchclip/encoder.log", "ERROR: from element rvenc0: no memory\n")
+    write(T + "/tmp/couchclip/encoder.log.1", "ERROR: an earlier one, sent to 192.168.7.42\n")
+    write(T + "/tmp/couchclip/seg000001.ts", "x")
     def said(time, text, program="hyperion-webos"):
         return "2026-12-19T%sZ [51.02] user.info %s [] %s\n" % (time, program, text)
     os.makedirs(T + "/var/log")
@@ -111,8 +117,8 @@ try:
     assert out.count("replay: composed") == 5 and len(out) < 60000, out
 
     # The recorder's own log goes on where the TV blocks it, next to what the TV has of the library.
-    write(T + "/tmp/tvreplay/recorder.log.1", "2026-12-19T12:00:02.5Z hyperion-webos INFO {} main: Log opened by version 1.2.3\n")
-    write(T + "/tmp/tvreplay/recorder.log", "2026-12-19T12:30:00.5Z hyperion-webos ERR {} too late for the TV, 192.168.7.42\n")
+    write(T + "/tmp/couchclip/recorder.log.1", "2026-12-19T12:00:02.5Z hyperion-webos INFO {} main: Log opened by version 1.2.3\n")
+    write(T + "/tmp/couchclip/recorder.log", "2026-12-19T12:30:00.5Z hyperion-webos ERR {} too late for the TV, 192.168.7.42\n")
     out = run("report")
     start = out[out.index("from its last start"):out.index("Recorder, latest")]
     assert "Log opened by version 1.2.3" in start and "too late for the TV, [address]" in start, out

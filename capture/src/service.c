@@ -113,7 +113,7 @@ void service_init_backends(service_t* service)
     config.resolution_width = settings->width;
     config.resolution_height = settings->height;
 
-    // tv-replay: capture at replay resolution and scale down for hyperion.
+    // couchclip: capture at replay resolution and scale down for hyperion.
     service->unicapture.out_width = 0;
     service->unicapture.out_height = 0;
     if (settings->replay_enabled && settings->replay_width > 0 && settings->replay_height > 0) {
@@ -330,7 +330,7 @@ bool service_method_status(LSHandle* sh, LSMessage* msg, void* data)
     jobject_set(jobj, j_cstr_to_buffer("uiRunning"), jboolean_create(service->unicapture.ui_capture_running));
     jobject_set(jobj, j_cstr_to_buffer("framerate"), jnumber_create_f64(service->unicapture.metrics.framerate));
 
-    // tv-replay: null when replay is off, or did not start.
+    // couchclip: null when replay is off, or did not start.
     jvalue_ref replay = jnull();
     if (service->replay != NULL) {
         replay_status_t rs;
@@ -393,7 +393,7 @@ bool service_method_set_settings(LSHandle* sh, LSMessage* msg, void* data)
             WARN("Settings save failed");
         }
 
-#ifdef TVREPLAY_PICCAP
+#ifdef COUCHCLIP_PICCAP
         const char* startup_directory = "/var/lib/webosbrew/init.d";
         const char* startup_symlink = "/var/lib/webosbrew/init.d/piccapautostart";
         const char* startup_script = "/media/developer/apps/usr/palm/services/org.webosbrew.piccap.service/piccapautostart";

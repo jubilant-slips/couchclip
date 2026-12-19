@@ -109,7 +109,7 @@ typedef struct _unicapture_state {
 
     bool dump_frames;
 
-    // tv-replay: when set, every acquired frame is also offered to the replay
+    // couchclip: when set, every acquired frame is also offered to the replay
     // buffer, and frames are scaled down to out_width x out_height before the
     // ambient (hyperion) blend so capture can run at replay resolution.
     struct _replay_state* replay;
