@@ -27,6 +27,8 @@ extern "C" {
 // instead of PCM. Returns NULL on failure.
 replay_audio_t* replay_audio_start(const char* device, int delay_ms, bool aac, const char* log_dir);
 void replay_audio_stop(replay_audio_t* audio);
+// The device does not work now, and silence is recorded.
+bool replay_audio_lost(replay_audio_t* audio);
 
 // Gives the thread the write end of a new encoder's audio pipe (it takes
 // ownership). Nothing is written until the epoch is set.

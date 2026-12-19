@@ -330,6 +330,21 @@ bool service_method_status(LSHandle* sh, LSMessage* msg, void* data)
     jobject_set(jobj, j_cstr_to_buffer("uiRunning"), jboolean_create(service->unicapture.ui_capture_running));
     jobject_set(jobj, j_cstr_to_buffer("framerate"), jnumber_create_f64(service->unicapture.metrics.framerate));
 
+    // tv-replay: null when replay is off, or did not start.
+    jvalue_ref replay = jnull();
+    if (service->replay != NULL) {
+        replay_status_t rs;
+        replay_get_status(service->replay, &rs);
+        replay = jobject_create();
+        jobject_set(replay, j_cstr_to_buffer("encoding"), jboolean_create(rs.encoding));
+        jobject_set(replay, j_cstr_to_buffer("fps"), jnumber_create_f64(rs.fps));
+        jobject_set(replay, j_cstr_to_buffer("restarts"), jnumber_create_i32(rs.restarts));
+        jobject_set(replay, j_cstr_to_buffer("lastExit"), rs.last_exit < 0 ? jnull() : jnumber_create_i32(rs.last_exit));
+        jobject_set(replay, j_cstr_to_buffer("sound"), rs.sound ? jstring_create(rs.sound) : jnull());
+        jobject_set(replay, j_cstr_to_buffer("soundLost"), jboolean_create(rs.sound_lost));
+    }
+    jobject_set(jobj, j_cstr_to_buffer("replay"), replay);
+
     LSMessageReply(sh, msg, jvalue_tostring_simple(jobj), &lserror);
 
     j_release(&jobj);

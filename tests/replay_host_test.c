@@ -86,15 +86,23 @@ int main(void)
     assert(size % (long)frame == 0);
     assert(frames >= 80 && frames <= 95);
 
-    // Encoder that exits immediately: offers must not block, and stop is clean.
-    cfg.pipeline = "exit 0";
+    // Encoder that exits immediately: offers must not block, and stop is clean. The
+    // status says how it went, and its message is kept when the next one starts (2 s).
+    cfg.pipeline = "echo broken >&2; exit 3";
     r = replay_start(&cfg);
     assert(r);
-    for (int i = 0; i < 30; i++) {
+    replay_status_t status;
+    replay_get_status(r, &status);
+    assert(status.restarts == 0 && status.last_exit == -1 && status.sound == NULL && !status.sound_lost);
+    for (int i = 0; i < 90; i++) {
         replay_offer(r, &video, &ui);
         usleep(33333);
     }
+    replay_get_status(r, &status);
+    assert(status.restarts >= 1 && status.last_exit == 3);
     replay_stop(r);
+    snprintf(out, sizeof(out), "%s/encoder.log.1", dir);
+    assert(file_size(out) == (long)strlen("broken\n"));
     printf("OK\n");
     free(nv12); free(argb); free(vbuf);
     return 0;

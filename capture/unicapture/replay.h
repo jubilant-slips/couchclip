@@ -36,6 +36,15 @@ typedef struct _replay_config {
 
 typedef struct _replay_state replay_state_t;
 
+typedef struct _replay_status {
+    bool encoding; // the encoder runs
+    double fps; // pictures per second it got lately; 0 in the first 10 s
+    int restarts; // how often it ended by itself
+    int last_exit; // how it did the last time: exit status, 128 + signal, or -1 for never
+    const char* sound; // "aac", "ac3", or NULL for none
+    bool sound_lost; // the sound device does not work now: silence is recorded
+} replay_status_t;
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -46,6 +55,8 @@ void replay_stop(replay_state_t* replay);
 // Called from the capture thread with the frames it just acquired. Either may
 // be NULL or have PIXFMT_INVALID. Never blocks on the encoder.
 void replay_offer(replay_state_t* replay, const frame_info_t* video, const frame_info_t* ui);
+
+void replay_get_status(replay_state_t* replay, replay_status_t* status);
 
 // Builds the default gst-launch command line into out. Exposed for tests.
 int replay_build_pipeline(const replay_config_t* config, char* out, size_t out_size);

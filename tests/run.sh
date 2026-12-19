@@ -11,7 +11,9 @@ $CC -o "$T/av" tests/replay_av_test.c $SRC -lyuv -lpthread -lm -ldl
 $CC -o "$T/rate" tests/rate_check_test.c capture/unicapture/rate_check.c
 $CC -Wno-format -fsanitize=address -o "$T/capture" tests/capture_test.c capture/unicapture/unicapture.c capture/unicapture/converter.c \
     capture/unicapture/rate_check.c capture/src/utils.c tests/host_log.c -lyuv -lpthread -lm -ldl
+$CC -Itests/fakeinclude -o "$T/log" tests/log_test.c capture/src/log.c capture/src/utils.c -lpthread
 "$T/rate"
+"$T/log"
 export PATH="$PWD/tests/fakebin:$PATH" PYTHONDONTWRITEBYTECODE=1
 gst-inspect-1.0 > /dev/null 2>&1 # build the plugin cache once, not in every test
 

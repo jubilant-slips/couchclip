@@ -144,11 +144,21 @@ log_file() {
     if [ -s "$2" ]; then tail -n 60 "$2" | cut -c 1-400; else echo "(empty or not there)"; fi
 }
 
-# What the recorder logged, and the TV's capture library inside it. webOS 10 keeps
-# that in dbg-log, with older parts in dbg-log.N.gz, back to when the TV started.
-# All apps log there: the fourth field is the program. Control characters go first,
-# because awk and grep may take the log for a binary file.
+# What the recorder logged, and the TV's capture library inside it. The recorder has its
+# own log. The TV's has the library too, but the TV may block a program that logs a lot
+# (NL_LOG_BLOCKED). webOS 10 keeps it in dbg-log, with older parts in dbg-log.N.gz, back to
+# when the TV started. All apps log there: the fourth field is the program. Control
+# characters go first, because awk and grep may take the log for a binary file.
 recorder_messages() {
+    own=no
+    [ ! -s "$RING/recorder.log" ] || own=yes
+    {
+        cat "$RING/recorder.log.1" "$RING/recorder.log" 2> /dev/null | cut -c 1-300
+        tv_messages | if [ $own = yes ]; then grep -v '^[^ ]* \[[^]]*\] hyperion-webos [A-Z]* {}'; else cat; fi
+    } | sort | tail -n 5000
+}
+
+tv_messages() {
     {
         cat "$LOG/messages"
         for n in 9 8 7 6 5 4 3 2 1 0; do
@@ -156,16 +166,18 @@ recorder_messages() {
         done
         cat "$LOG/dbg-log"
     } 2> /dev/null | tr -cd '\11\12\40-\176' |
-        awk '$4 == "hyperion-webos" {sub(/ user\.[a-z]+ hyperion-webos \[[^]]*\]/, ""); print substr($0, 1, 300)}' |
-        tail -n 5000
+        awk '$4 == "hyperion-webos" {sub(/ user\.[a-z]+ hyperion-webos \[[^]]*\]/, ""); print substr($0, 1, 300)}'
 }
 
 logs() {
     log_file "Last failed install" "$D/install-error.txt"
     log_file "Clip server log" "$D/server.log"
+    log_file "Clip server log before that" "$D/server.log.1"
     log_file "Last failed save" "$D/clips/.last-remux-error.log"
     log_file "Encoder log" "$RING/encoder.log"
+    log_file "Encoder log before that" "$RING/encoder.log.1"
     log_file "Sound recorder log" "$RING/arecord.log"
+    log_file "Sound recorder log before that" "$RING/arecord.log.1"
 
     ours=$(recorder_messages)
     # The regular lines would push out the ones that say what went wrong.
@@ -173,13 +185,13 @@ logs() {
     events=$(echo "$ours" | grep -v -E "$rates|try to update permission")
     if [ -z "$ours" ]; then
         head_ "Recorder messages"
-        echo "(none found in /var/log/dbg-log or /var/log/messages)"
+        echo "(none found in $RING/recorder.log, /var/log/dbg-log or /var/log/messages)"
     else
         head_ "Recorder warnings and errors, and how often"
-        echo "$events" | grep -E ' (WARN|ERR|ERROR) ' | sed -E 's/^[^ ]+ \[[^]]*\] //; s/[0-9]+/N/g' |
+        echo "$events" | grep -E ' (WARN|ERR|ERROR) ' | sed -E 's/^[^ ]+ (\[[^]]*\] )?//; s/[0-9]+/N/g' |
             sort | uniq -c | sort -rn | head -n 30
         head_ "Recorder, from its last start"
-        echo "$events" | awk '/main: Starting up/ {n = 0} {line[n++] = $0} END {for (i = 0; i < n && i < 60; i++) print line[i]}'
+        echo "$events" | awk '/main: (Starting up|Log opened)/ {n = 0} {line[n++] = $0} END {for (i = 0; i < n && i < 60; i++) print line[i]}'
         head_ "Recorder, latest"
         echo "$events" | tail -n 60
         echo "$ours" | grep -E "$rates" | tail -n 5
