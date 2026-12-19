@@ -8,6 +8,7 @@ import re
 import socket
 import ssl
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -88,7 +89,8 @@ def fake(name, mb, age):
 
 
 def start():
-    server = subprocess.Popen([sys.executable, "app/server.py"], env=env)
+    with open(T + "/server.err", "a") as err:
+        server = subprocess.Popen([sys.executable, "app/server.py"], env=env, stderr=err)
     for _ in range(50):
         try:
             call("GET", "/")
@@ -279,6 +281,17 @@ try:
         f.write('[ "$1" = export ] && exit 1; exec sh tools/tvreplay-save.sh "$@"')
     server = start()
     assert save()[1]["error"] == "failed" and not [n for n in os.listdir(RING) if n.startswith("snap-")]
+
+    # A phone that drops its connection leaves nothing in the log.
+    for _ in range(3):
+        with socket.create_connection(("127.0.0.1", PORT)) as s:
+            s.sendall(b"GET / HTTP/1.1\r\n")
+            time.sleep(0.2)
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # close with a reset
+    time.sleep(0.5)
+    with open(T + "/server.err") as f:
+        err = f.read()
+    assert "Traceback" not in err, err
     print("ok   app server")
 finally:
     server.terminate()

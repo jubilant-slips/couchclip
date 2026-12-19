@@ -1,0 +1,45 @@
+name: My TV works, or cannot work
+description: Tell others how TV Replay does on your model
+title: "TV: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Put the model in the title, for example "TV: OLED65B4AUA". No need to install it: if `check` says that your TV lacks something, that is useful to know too.
+  - type: dropdown
+    id: result
+    attributes:
+      label: How does it do?
+      options:
+        - Works
+        - Works in part
+        - Installs, but does not record
+        - Cannot be installed
+        - I only ran the check
+    validations:
+      required: true
+  - type: checkboxes
+    id: tried
+    attributes:
+      label: Which of these did you see working?
+      options:
+        - label: Clips from an app on the TV
+        - label: Clips from an HDMI device
+        - label: HDR or Dolby Vision
+        - label: Sound in the clip
+        - label: Ambient lights
+        - label: Still works after standby
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything to add?
+      description: Settings you had to change, what looked wrong, or how long you have used it.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: |
+        Run `./install-tv.sh TV_ADDRESS report` and drag the file it saves in here.
+        This issue is public: read the file first. Addresses and clip links are taken out, but check.
+    validations:
+      required: true

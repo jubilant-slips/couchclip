@@ -1,0 +1,41 @@
+name: Something does not work
+description: TV Replay does not install, record, save a clip, or drive your lights as it should
+labels: [bug]
+body:
+  - type: dropdown
+    id: where
+    attributes:
+      label: What goes wrong?
+      options:
+        - Installing or removing it
+        - The card says there is nothing to save, or shows an error
+        - The picture in the clip
+        - The sound in the clip
+        - The phone page, or the QR code
+        - The ambient lights
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what happened instead. A photo of the TV helps if it shows a message.
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: What was playing?
+      description: The app or HDMI device, and whether it was HDR or Dolby Vision if you know.
+      placeholder: YouTube app, 4K HDR
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      description: |
+        Run `./install-tv.sh TV_ADDRESS report`, before restarting the TV if you can, and drag the file it saves in here.
+        This issue is public: read the file first. Addresses and clip links are taken out, but check.
+        If the report itself does not work, paste what it says.
+    validations:
+      required: true

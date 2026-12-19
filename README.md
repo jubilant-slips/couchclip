@@ -31,6 +31,12 @@ installer in it:
 ./install-tv.sh TV_ADDRESS remove
 ```
 
+To see first whether your TV has what it needs, without changing anything on it:
+
+```sh
+./install-tv.sh TV_ADDRESS check
+```
+
 **If you use PicCap for lights**, choose `lights`. TV Replay copies PicCap's
 settings, turns PicCap off, and sends the same picture to the same Hyperion or
 HyperHDR server. PicCap stays installed with its settings. `remove` turns it back
@@ -44,6 +50,23 @@ updates. `address` and `port` are the Hyperion server's; without an `address` it
 only records. The other keys are in [Configuration](#configuration). Restart the
 TV after a change.
 
+## Report a problem, or a TV
+
+```sh
+./install-tv.sh TV_ADDRESS report
+```
+
+This saves `tv-replay-report-DATE.txt` in the folder you are in. Add it to a
+[new issue](https://github.com/jubilant-slips/tv-replay/issues/new/choose): there is
+a form for problems, and one to say that TV Replay works, or cannot work, on your
+model. It also runs when the installation failed. After a problem, make the report
+before you restart the TV, because some logs do not survive that.
+
+The report has the model, firmware, GStreamer plugins, sound devices, and TV Replay's
+settings, status and logs. It leaves out the serial number, network addresses, the
+links to your clips, and what other apps log. Issues are public, so read it before you
+post it.
+
 ## Layout
 
 | Path | What |
@@ -51,10 +74,11 @@ TV after a change.
 | `capture/` | hyperion-webos fork; replay code in `unicapture/replay.c` |
 | `app/` | The card on the TV, the clip server and the phone page |
 | `tools/install-tv.sh` | Install or remove a package on a TV; `app/setup.py` is its half on the TV |
+| `tools/tv-report.sh` | What `check` and `report` run on the TV. It only reads |
 | `tools/tvreplay-save.sh` | Save the last N seconds as MP4 |
 | `tools/replay-config.example.json` | The replay settings, with their defaults |
 | `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
-| `tests/app_test.py`, `tests/setup_test.py` | Tests of the clip server and the installer (need Docker) |
+| `tests/app_test.py`, `tests/setup_test.py`, `tests/report_test.py` | Tests of the clip server, the installer and the report (need Docker) |
 | `tests/capture_test.c` | Host test of the capture loop, with and without lights |
 | `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |
 | `docs/findings.md` | What was measured on the TV, and how its hardware behaves |

@@ -21,6 +21,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -295,7 +296,16 @@ def library():
             "used": used, "limit": limit(used), "saving": bool(saving), "secure": secure["url"]}
 
 
-class SecureServer(ThreadingHTTPServer):
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        # Phones drop connections all the time. Those would fill the log.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
+
+
+class SecureServer(Server):
     def finish_request(self, request, client_address):
         # In the thread of this connection: a slow phone must not hold up the others.
         try:
@@ -492,8 +502,7 @@ if __name__ == "__main__":
         for name in os.listdir(RING):  # left by an earlier run
             if re.match(r"snap-\d", name):
                 shutil.rmtree(os.path.join(RING, name), ignore_errors=True)
-    ThreadingHTTPServer.daemon_threads = True
     if shutil.which("luna-send"):
         threading.Thread(target=keep_ready, daemon=True).start()
     threading.Thread(target=keep_secure, daemon=True).start()
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+    Server(("0.0.0.0", PORT), Handler).serve_forever()

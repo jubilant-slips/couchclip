@@ -1,4 +1,7 @@
-if(GIT_EXECUTABLE)
+if(VERSION)
+  # From scripts/build.sh: the version of the package
+  set(HYPERION_WEBOS_VERSION ${VERSION})
+elseif(GIT_EXECUTABLE)
   get_filename_component(SRC_DIR ${SRC} DIRECTORY)
   # Generate a git-describe version string from Git repository tags
   execute_process(
