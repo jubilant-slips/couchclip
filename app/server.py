@@ -8,6 +8,9 @@ which is cut as it is sent (mp4cut.py), and can see and delete the other clips.
 Only the TV itself can save (/api/). From the network everything needs a link that
 holds a random token: /C/TOKEN for one clip, and /r/KEY for all of them, which a
 phone is given once it has opened a clip that exists.
+
+Phones only let a page open their share sheet over HTTPS, so the same pages are
+also served on the next port, with a certificate the TV makes for itself.
 """
 import json
 import os
@@ -15,8 +18,10 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,6 +36,8 @@ CLIPS = os.environ.get("TVREPLAY_CLIPS", "/media/developer/tvreplay/clips")
 SAVE = os.environ.get("TVREPLAY_SAVE", os.path.join(HERE, "tvreplay-save.sh"))
 INDEX = os.path.join(CLIPS, ".index.json")
 KEY = os.path.join(CLIPS, ".key")
+TLS = os.path.join(CLIPS, ".tls-%s.pem")  # for one address: private key, certificate, then its authority
+TLS_DAYS = 820  # iPhones refuse more than 825
 APP = "org.tvreplay.app"
 LENGTH = 60  # s saved on each press
 CUTS = ("15", "30", "60")
@@ -47,6 +54,7 @@ saving = set()  # tokens of clips being written
 failed = {}  # token -> why it was not saved
 opened = set()  # tokens a phone has opened since the press
 card_closed = threading.Event()
+secure = {"url": None, "authority": None}  # the HTTPS server, once it runs
 
 
 class Problem(Exception):
@@ -95,6 +103,66 @@ def lan_address():
         return None
     finally:
         s.close()
+
+
+def make_certificate(address, path):
+    """A certificate for this address, from an authority made only to sign it.
+
+    A phone can be told to trust the authority. Its key is thrown away here, and it
+    is only valid for this address, so it cannot be used to pose as another site.
+    """
+    with tempfile.TemporaryDirectory() as d:
+        def openssl(*args):
+            p = subprocess.run(["openssl"] + list(args), cwd=d, capture_output=True, text=True, timeout=60)
+            if p.returncode:
+                raise RuntimeError(p.stderr.strip())
+        with open(d + "/conf", "w") as f:
+            f.write("[req]\ndistinguished_name=name\n[name]\n"
+                    "[authority]\nbasicConstraints=critical,CA:TRUE,pathlen:0\nkeyUsage=critical,keyCertSign\n"
+                    "subjectKeyIdentifier=hash\n"
+                    "nameConstraints=critical,permitted;IP:%s/255.255.255.255,permitted;DNS:tv-replay.invalid\n"
+                    "[server]\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+                    "extendedKeyUsage=serverAuth\nsubjectAltName=IP:%s\n"
+                    "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n" % (address, address))
+        new = ["-config", "conf", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-sha256"]
+        days = ["-days", str(TLS_DAYS)]
+        openssl("req", "-x509", "-extensions", "authority", "-subj", "/CN=TV Replay (%s)" % address,
+                "-keyout", "authority.key", "-out", "authority.pem", *new, *days)
+        openssl("req", "-new", "-subj", "/CN=TV Replay", "-keyout", "server.key", "-out", "server.csr", *new)
+        openssl("x509", "-req", "-in", "server.csr", "-CA", "authority.pem", "-CAkey", "authority.key",
+                "-set_serial", "0x" + secrets.token_hex(15), "-sha256", "-extfile", "conf", "-extensions", "server",
+                "-out", "server.pem", *days)
+        parts = [open(os.path.join(d, n)).read() for n in ("server.key", "server.pem", "authority.pem")]
+    with open(os.open(path + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write("".join(parts))
+    os.replace(path + ".new", path)
+
+
+def keep_secure():
+    """Serve HTTPS, with a certificate that fits the address the TV has now."""
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    checked = None
+    while True:
+        try:
+            address, day = lan_address(), time.time() // 86400
+            if address and checked != (address, day):
+                path = TLS % address
+                # Also made again in its last month.
+                if subprocess.run(["openssl", "x509", "-in", path, "-noout", "-checkend", str(30 * 86400)],
+                                  capture_output=True, timeout=60).returncode:
+                    make_certificate(address, path)
+                context.load_cert_chain(path)  # new connections get it, also on a running server
+                if not secure["url"]:
+                    server = SecureServer(("0.0.0.0", PORT + 1), Handler)
+                    server.context = context
+                    threading.Thread(target=server.serve_forever, daemon=True).start()
+                with open(path) as f:
+                    secure["authority"] = "-----BEGIN" + f.read().rpartition("-----BEGIN")[2]
+                secure["url"] = "https://%s:%d" % (address, PORT + 1)
+                checked = address, day
+        except Exception as e:  # clips can still be downloaded
+            print("https: %s" % e, flush=True)
+        time.sleep(60 if checked else 10)
 
 
 def duration(path):
@@ -224,7 +292,18 @@ def library():
     clips.sort(key=lambda c: -c["saved"])
     used = sum(c["size"] for c in clips)
     return {"clips": [{k: c.get(k) for k in ("token", "saved", "duration", "size", "sound", "downloaded")} for c in clips],
-            "used": used, "limit": limit(used), "saving": bool(saving)}
+            "used": used, "limit": limit(used), "saving": bool(saving), "secure": secure["url"]}
+
+
+class SecureServer(ThreadingHTTPServer):
+    def finish_request(self, request, client_address):
+        # In the thread of this connection: a slow phone must not hold up the others.
+        try:
+            request.settimeout(Handler.timeout)
+            with self.context.wrap_socket(request, server_side=True) as s:
+                self.RequestHandlerClass(s, client_address, self)
+        except OSError:  # a phone that does not trust the certificate hangs up
+            pass
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -306,6 +385,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/icon.png":
             with open(os.path.join(HERE, "assets/icon130.png"), "rb") as f:
                 return self.reply(200, f.read(), "image/png")
+        if path == "/tv-replay.crt" and secure["authority"]:
+            return self.reply(200, secure["authority"].encode(), "application/x-x509-ca-cert",
+                              [("Content-Disposition", 'attachment; filename="tv-replay.crt"')])
         if path == "/r/" + key:
             return self.page(200)
         if path == "/r/%s/clips" % key:
@@ -413,4 +495,5 @@ if __name__ == "__main__":
     ThreadingHTTPServer.daemon_threads = True
     if shutil.which("luna-send"):
         threading.Thread(target=keep_ready, daemon=True).start()
+    threading.Thread(target=keep_secure, daemon=True).start()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

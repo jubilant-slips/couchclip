@@ -22,7 +22,14 @@ video{display:block;width:100%;aspect-ratio:16/9;margin:16px 0 12px;border-radiu
 #lengths{display:flex;gap:4px;padding:4px;margin-bottom:12px;border-radius:12px;background:var(--raise)}
 #lengths button{flex:1;min-height:44px;border-radius:9px}
 #lengths button[aria-pressed=true]{background:var(--bg);font-weight:600}
-#save{display:block;padding:14px;border-radius:12px;background:var(--btn);color:var(--btn-ink);text-align:center;text-decoration:none;font-weight:600}
+.big{display:block;width:100%;padding:14px;margin-top:8px;border-radius:12px;background:var(--raise);color:var(--ink);text-align:center;text-decoration:none;font-weight:600}
+.main{background:var(--btn);color:var(--btn-ink)}
+.big:disabled{opacity:.6}
+#how,#steps{margin:12px 0;padding:16px;border-radius:12px;border:1px solid var(--line)}
+#steps ol{padding-left:24px;margin-top:8px}
+#how p,#how summary{margin-bottom:8px}
+#how summary{cursor:pointer;min-height:44px;padding-top:12px;margin:0}
+#how a:not(.big){color:inherit}
 #note{margin-top:12px}
 #recent{margin-top:32px}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:8px}
@@ -45,7 +52,28 @@ video{display:block;width:100%;aspect-ratio:16/9;margin:16px 0 12px;border-radiu
 <main id="clip" hidden>
   <video id="video" controls playsinline preload="metadata"></video>
   <div id="lengths" role="group" aria-label="Length"></div>
-  <a id="save">Download</a>
+  <button id="share" class="big main" hidden>Share</button>
+  <div id="how" hidden>
+    <p>Your phone will warn that this connection is not private. That is because the TV made its own certificate. The clip still comes straight from your TV.</p>
+    <p class="soft">Safari: Show Details, then visit this website.<br>Chrome and others: Advanced, then continue.</p>
+    <!-- In the same tab, Safari stays on its warning after it is passed. -->
+    <a id="go" class="big main" target="_blank" rel="noopener">Continue</a>
+    <details>
+      <summary>Never show this warning</summary>
+      <p class="soft"><a href="/tv-replay.crt">Download the TV's certificate</a>. It only works for this TV.</p>
+      <p class="soft">iPhone: in Settings, General, VPN &amp; Device Management, install it. Then turn it on in General, About, Certificate Trust Settings.</p>
+      <p class="soft">Android: search Settings for “CA certificate” and install the file.</p>
+    </details>
+  </div>
+  <div id="steps" role="status" hidden>
+    <p>The clip is downloading. To send it when it is done:</p>
+    <ol>
+      <li>Open Firefox's menu, then Downloads.</li>
+      <li>Tap the three dots next to the clip, then Share file.</li>
+    </ol>
+  </div>
+  <a id="save" class="big">Download</a>
+  <p id="cannot" class="soft" style="margin-top:12px" hidden>This browser cannot share files. Open this page in Safari or Chrome to share, or download the clip.</p>
   <p id="note" class="soft" hidden>This browser may play the clip without sound. Download it and open it in VLC to hear it.</p>
 </main>
 <section id="recent" hidden>
@@ -59,6 +87,16 @@ const WHOLE = 60;
 const started = Date.now();
 let token = (location.pathname.match(/^\/c\/([\w-]+)/i) || [])[1];
 let key = (location.pathname.match(/^\/r\/([\w-]+)/) || [])[1];
+// From the plain page to the secure one: which clip was open, and its length.
+let [, wanted, wantedLength] = location.search.match(/^\?clip=(\w+)\.(\d+)$/) || [];
+if (wanted) {
+  token = wanted;
+  history.replaceState(null, '', location.pathname);
+}
+const SECURE = location.protocol === 'https:';
+// Not Firefox on iPhones, which is Safari inside.
+const FIREFOX = / Firefox\//.test(navigator.userAgent), ANDROID = /Android/.test(navigator.userAgent);
+let secure = null, touched = false, fetched = {}, played = '';
 let clips = [], current = null, seconds = 15, asking = null, timer = null, drawn = '';
 
 function say(title, about) {
@@ -97,7 +135,8 @@ async function get(path, options) {
 function open(clip, scroll) {
   current = clip.token;
   const can = lengths(clip);
-  seconds = can.includes(clip.downloaded) ? clip.downloaded : can[0];
+  seconds = can.find(l => l === +wantedLength) || (can.includes(clip.downloaded) ? clip.downloaded : can[0]);
+  wantedLength = null;
   say(when(clip), 'Saved on the TV');
   $('note').hidden = clip.sound !== 'ac-3' || !!$('video').canPlayType('audio/mp4; codecs="ac-3"');
   $('clip').hidden = false;
@@ -107,6 +146,9 @@ function open(clip, scroll) {
 }
 function choose(clip, length) {
   seconds = length;
+  $('how').hidden = $('steps').hidden = true;
+  $('share').disabled = false;
+  $('share').textContent = $('share').dataset.label = 'Share ' + name(clip, length);
   const can = lengths(clip), query = '?s=' + length;
   $('lengths').hidden = can.length < 2;
   $('lengths').replaceChildren(...can.map(l => {
@@ -118,6 +160,79 @@ function choose(clip, length) {
   $('save').href = '/c/' + clip.token + '/download' + query;
   $('save').textContent = 'Download ' + name(clip, length);
 }
+
+// Phones only let a page open the share sheet over HTTPS.
+function elsewhere() { return secure + '/r/' + key + '?clip=' + current + '.' + seconds; }
+function canShare() {
+  return !!navigator.canShare && navigator.canShare({ files: [new File([''], 'clip.mp4', { type: 'video/mp4' })] });
+}
+// Firefox pages cannot share files, with or without HTTPS. On Android its list of downloads can.
+function viaDownloads() { return FIREFOX && ANDROID && !(SECURE && canShare()); }
+function offer(url) {
+  const first = !secure && url;
+  secure = url;
+  $('share').hidden = !viaDownloads() && (SECURE ? !canShare() : FIREFOX || !url);
+  $('cannot').hidden = !$('share').hidden || !(SECURE || FIREFOX);
+  $('save').classList.toggle('main', $('share').hidden);
+  // A phone that already accepts the certificate goes there by itself, so that Share takes one tap.
+  if (first && !SECURE && !FIREFOX) fetch(url + '/icon.png', { mode: 'no-cors', cache: 'no-store' })
+    .then(() => { if (!touched && current) location.replace(elsewhere()); }, () => {});
+}
+async function share() {
+  if (viaDownloads()) {
+    $('save').click();
+    $('steps').hidden = false;
+    return;
+  }
+  if (!SECURE) {
+    $('go').href = elsewhere();
+    $('how').hidden = false;
+    return;
+  }
+  const button = $('share'), label = button.dataset.label, id = current + '.' + seconds;
+  if (fetched.id !== id) {
+    button.disabled = true;
+    button.textContent = 'Getting the clip';
+    let file;
+    try {
+      const r = await fetch('/c/' + current + '/download?s=' + seconds);
+      if (!r.ok) throw new Error();
+      const called = (r.headers.get('Content-Disposition') || '').match(/filename="(.+)"/);
+      file = new File([await r.blob()], called ? called[1] : 'replay.mp4', { type: 'video/mp4' });
+    } catch (e) {}
+    if (id !== current + '.' + seconds) return;  // another one was picked meanwhile
+    button.disabled = false;
+    button.textContent = label;
+    if (!file) {
+      $('about').textContent = 'Not shared: the TV did not answer. Try again.';
+      return;
+    }
+    fetched = { id, file };
+  }
+  try {
+    await navigator.share({ files: [fetched.file] });
+    if (id === current + '.' + seconds) button.textContent = label;
+  } catch (e) {
+    // It took so long that the phone no longer counts the tap. The clip is here now.
+    if (e.name === 'NotAllowedError' && id === current + '.' + seconds) button.textContent = 'Ready. Tap to share';
+  }
+}
+$('share').onclick = share;
+// Where the certificate's warning was only passed, iPhones may not play video from
+// the page's address. The page itself can still load it.
+$('video').onerror = async () => {
+  const src = $('video').getAttribute('src');
+  if (!SECURE || !src || src.startsWith('blob:')) return;
+  try {
+    const r = await fetch(src);
+    if (!r.ok) return;
+    const local = URL.createObjectURL(await r.blob());
+    if ($('video').getAttribute('src') !== src) return URL.revokeObjectURL(local);
+    URL.revokeObjectURL(played);
+    $('video').src = played = local;
+  } catch (e) {}
+};
+document.addEventListener('pointerdown', () => { touched = true; }, true);
 
 function drawList() {
   $('recent').hidden = false;
@@ -148,6 +263,7 @@ function drawList() {
 
 function take(library) {
   clips = library.clips;
+  offer(library.secure);
   const mb = n => Math.round(n / (1 << 20));
   $('used').textContent = mb(library.used) + ' MB of ' + (library.limit >= 1 << 30 ? +(library.limit / (1 << 30)).toFixed(1) + ' GB' : mb(library.limit) + ' MB');
   if (asking && asking !== 'all' && !clips.some(c => c.token === asking)) asking = null;

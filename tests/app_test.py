@@ -5,6 +5,9 @@ import http.client
 import json
 import os
 import re
+import socket
+import ssl
+import stat
 import subprocess
 import sys
 import tempfile
@@ -206,6 +209,43 @@ try:
         c.request("POST", "/r/%s/delete" % key, bad)
         assert c.getresponse().status == 400, bad
 
+    # The same pages over HTTPS, for the share sheet, with a certificate that fits the address.
+    for _ in range(50):
+        secure = library()["secure"]
+        if secure:
+            break
+        time.sleep(0.1)
+    assert secure == "https://%s:8096" % lan, secure
+    r, authority = call("GET", "/tv-replay.crt", host=lan)
+    assert r.status == 200 and authority.count(b"BEGIN CERTIFICATE") == 1 and b"PRIVATE" not in authority
+    trusting = ssl.create_default_context(cadata=authority.decode())
+
+    def tls(method, path, body=None, headers=None, context=trusting):
+        c = http.client.HTTPSConnection(lan, 8096, timeout=30, context=context)
+        c.request(method, path, body, headers or {})
+        r = c.getresponse()
+        return r, r.read()
+
+    stuck = socket.create_connection((lan, 8096))  # says nothing: must not hold up the others
+    assert tls("GET", "/r/" + key)[0].status == 200 and tls("GET", "/r/" + "x" * 16)[0].status == 404
+    assert tls("GET", "/c/%s/video.mp4" % token)[1] == whole
+    r, part = tls("GET", "/c/%s/video.mp4" % token, headers={"Range": "bytes=100-999"})
+    assert r.status == 206 and part == whole[100:1000]
+    for host in (lan + ":8096", "127.0.0.1:8095", "127.0.0.1:8096"):
+        assert tls("POST", "/api/press", "{}", {"Origin": "file://", "Host": host})[0].status == 403
+    stuck.close()
+    try:
+        tls("GET", "/", context=ssl.create_default_context())
+        raise AssertionError("trusted by everyone")
+    except ssl.SSLCertVerificationError:
+        pass
+    pem = os.path.join(CLIPS, ".tls-%s.pem" % lan)
+    made = open(pem).read()
+    assert made.count("PRIVATE KEY-----") == 2 and stat.S_IMODE(os.stat(pem).st_mode) == 0o600
+    # Phones that trust the authority must not trust anything else it could have signed.
+    text = subprocess.check_output(["openssl", "x509", "-noout", "-text"], input=authority.decode(), text=True)
+    assert "Name Constraints: critical" in text and "IP:%s/255.255.255.255" % lan in text, text
+
     # Two presses in a row are two clips.
     touch()
     one, two = api("press")["token"], api("press")["token"]
@@ -229,6 +269,7 @@ try:
     server.wait()
     server = start()
     assert call("GET", link + "/video.mp4")[1] == whole and library()["clips"][0]["token"] == token
+    assert open(pem).read() == made, "phones would have to trust a new certificate"
 
     # A clip that cannot be written says so, and lets go of the buffer.
     server.terminate()

@@ -72,7 +72,8 @@ in the top right corner. The buffer is held before the card is drawn, so the car
 is not in the clip.
 
 - **With a phone:** scan the code. The card closes, and the phone shows the last 15
-  seconds, which can be changed to 30 seconds or the whole minute and downloaded.
+  seconds, which can be changed to 30 seconds or the whole minute and shared or
+  downloaded.
 - **Without one:** the clip is saved anyway. OK, or any other button, puts the card
   away, and it goes by itself after 15 seconds.
 
@@ -86,13 +87,27 @@ least as much free as they use. Over that, saving one deletes the oldest, so dow
 the ones worth keeping. `TVREPLAY_MAX_MB`, set in `app/run.sh`, sets a fixed limit
 instead.
 
+**Share** opens the phone's share sheet with the clip, to send it in a message or
+save it to Photos. Phones only allow that over HTTPS, so the server has the same pages
+on port 8096, with a certificate the TV makes for itself (it needs the TV's
+`openssl`). The first time, the phone warns about that certificate. Pass the warning,
+or follow "Never show this warning" on the page to install it. After that the page
+moves to HTTPS by itself, and Share takes one tap, or two if the clip is slow to
+arrive. The certificate is only valid for the TV's address and its signing key is
+thrown away, so give the TV a fixed address in your router: a new address, or a new
+certificate after about two years, means accepting it again.
+
+Firefox for Android does not let a page share files, so there Share downloads the clip
+and says how to send it from Firefox's list of downloads (version 138 or later). That
+needs no certificate. Firefox on a computer can only download.
+
 Starting the app takes the TV two to four seconds, so the server keeps it loaded
 without a window (`"preload": "full"`) and the button only has to show it.
 
-The server listens on port 8095. Only the app on the TV can save. Any phone that has
+The server listens on ports 8095 and 8096. Only the app on the TV can save. Any phone that has
 opened a clip gets the link to all of them and can delete them; the links hold random
-tokens, and delete `clips/.key` and restart the TV to make a new one. It is plain
-HTTP, so do not forward the port. Clips with AC-3 sound (see below) are silent in
+tokens, and delete `clips/.key` and restart the TV to make a new one. Port 8095 is
+plain HTTP, and neither port is meant for the internet, so do not forward them. Clips with AC-3 sound (see below) are silent in
 Chrome; the phone page says so.
 
 ## Configuration
