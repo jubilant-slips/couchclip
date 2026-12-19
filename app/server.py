@@ -28,7 +28,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from mp4cut import cut
-from setup import SERVICE, luna, piccap_running
+from setup import SERVICE, luna, piccap_capturing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("COUCHCLIP_PORT", "8095"))
@@ -179,7 +179,7 @@ def duration(path):
 
 def press():
     if not recording():
-        raise Problem("piccap" if piccap_running() else "off")
+        raise Problem("piccap" if piccap_capturing() else "off")
     snap = run_save("freeze")
     token = "".join(secrets.choice(LETTERS) for _ in range(14))
     saving.add(token)
@@ -480,7 +480,7 @@ def keep_ready():
         return luna("luna://" + uri, params, lambda s: s.rstrip().endswith("}"))
     while True:
         try:
-            if not piccap_running():
+            if not piccap_capturing():
                 ask(SERVICE + "/status", {})
             on = '"Active"' in ask("com.webos.service.tvpower/power/getPowerState", {})
             running = ask("com.webos.applicationManager/running", {}) if on else ""

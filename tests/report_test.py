@@ -65,6 +65,12 @@ try:
     assert "This TV has the parts" in out and "PicCap is on" not in out and "Settings" not in out, out
     for value in ("OLED65B4AUA", "K24_ATSC", "10.3.2-33", "33.31.75", "libvtcapture.so.1"):
         assert value in out, (value, out)
+    write(SERVICES + "org.webosbrew.piccap.service/config.json", '{"autostart": false}')
+    assert "PicCap is on" not in run("check")
+    write(SERVICES + "org.webosbrew.piccap.service/config.json", '{"address": "", "autostart": true}')
+    out = run("check")
+    assert "captures when started" in out and "PicCap is on" in out, out
+    os.remove(SERVICES + "org.webosbrew.piccap.service/config.json")
     write(T + "/var/lib/webosbrew/init.d/piccapautostart", "")
     assert "PicCap is on" in run("check")
 

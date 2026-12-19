@@ -92,7 +92,13 @@ needs() {
     piccap="not installed"
     [ ! -d "$PICCAP" ] || piccap=off
     [ ! -L "$INIT/piccapautostart" ] && [ ! -e "$INIT/piccapautostart" ] || piccap="starts with the TV"
-    ! runs_from "$PICCAP" || piccap=running
+    # Anything that asks for its status starts it. It only captures then with autostart.
+    if grep -q '"autostart"[[:space:]]*:[[:space:]]*true' "$PICCAP/config.json" 2> /dev/null; then
+        piccap="captures when started"
+        ! runs_from "$PICCAP" || piccap="running, and captures by itself"
+    elif runs_from "$PICCAP"; then
+        piccap="running, but does not capture by itself"
+    fi
     line PicCap "$piccap"
 }
 
@@ -206,7 +212,7 @@ verdict() {
         echo "CouchClip cannot record on this TV. It does not have:$missing"
     else
         echo "This TV has the parts CouchClip needs. Only installing it shows whether they work."
-        case "$piccap" in running | starts*) echo "PicCap is on: install with \"lights\", or turn PicCap off first." ;; esac
+        case "$piccap" in *captures* | starts*) echo "PicCap is on: install with \"lights\", or turn PicCap off first." ;; esac
     fi
 }
 
