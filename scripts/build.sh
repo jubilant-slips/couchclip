@@ -12,7 +12,8 @@ BUILD="${BUILD_DIR:-build}"
 export PATH="$SDK/bin:$PATH"
 
 cmake -S capture -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE="$SDK/share/buildroot/toolchainfile.cmake" -DPICCAP="${PICCAP:-OFF}"
+    -DCMAKE_TOOLCHAIN_FILE="$SDK/share/buildroot/toolchainfile.cmake" -DPICCAP="${PICCAP:-OFF}" \
+    -DTVREPLAY_VERSION="$VERSION"
 cmake --build "$BUILD" -j"$(nproc)"
 
 NAME="tv-replay-$VERSION"
@@ -24,7 +25,8 @@ if [ "${PICCAP:-OFF}" = OFF ]; then
     ENGINE="$PKG/engine"
     mkdir "$ENGINE"
     cp capture/services.json "$ENGINE"/
-    cp -r app tools/install-tv.sh "$PKG"/
+    cp -r app tools/install-tv.sh tools/tv-report.sh "$PKG"/
+    echo "$VERSION" > "$PKG/app/version.txt"
     rm -rf "$PKG/app/__pycache__"
 else
     ENGINE="$PKG"

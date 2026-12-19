@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tarfile
 import time
+import traceback
 import urllib.error
 import urllib.request
 
@@ -29,6 +30,7 @@ RING = "/tmp/tvreplay"
 ELEVATE = SERVICES + "org.webosbrew.hbchannel.service/elevate-service"
 PICCAP = SERVICES + "org.webosbrew.piccap.service"
 PICCAP_BOOT = "/var/lib/webosbrew/init.d/piccapautostart"
+INSTALL_ERROR = ROOT + "/install-error.txt"  # for tools/tv-report.sh
 PICCAP_OFF = ROOT + "/piccap-off"  # there while the lights are ours: remove puts PicCap back
 
 
@@ -285,5 +287,20 @@ def remove():
     print("removed; your clips are still in %s/clips" % ROOT)
 
 
+def install_and_note(lights):
+    """Install, and keep why it failed for a report."""
+    try:
+        install(lights)
+    except BaseException as e:
+        with open(INSTALL_ERROR, "w") as f:
+            f.write("%s\n%s\n" % (time.strftime("%Y-%m-%d %H:%M:%S"),
+                                  e.code if isinstance(e, SystemExit) else traceback.format_exc()))
+        print("To report this: install-tv.sh TV_ADDRESS report", file=sys.stderr)
+        raise
+    if os.path.exists(INSTALL_ERROR):
+        os.remove(INSTALL_ERROR)
+
+
 if __name__ == "__main__":
-    {"install": install, "lights": lambda: install(True), "remove": remove}[sys.argv[1]]()
+    {"install": lambda: install_and_note(False), "lights": lambda: install_and_note(True),
+     "remove": remove}[sys.argv[1]]()

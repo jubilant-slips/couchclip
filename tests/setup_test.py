@@ -18,6 +18,7 @@ BIN = T + "/bin"
 setup.ROOT, setup.HERE = T + "/tvreplay", T + "/tvreplay/app"
 setup.ENGINE, setup.CONFIG = setup.ROOT + "/engine", setup.ROOT + "/config.json"
 setup.PICCAP_OFF = setup.ROOT + "/piccap-off"
+setup.INSTALL_ERROR = setup.ROOT + "/install-error.txt"
 setup.HOOK = T + "/init.d/70-tvreplay"
 setup.APPS, setup.SERVICES = T + "/applications/", T + "/services/"
 setup.ELEVATE = T + "/elevate-service"
@@ -87,8 +88,8 @@ def attempt(*args):
     """What it printed, and why it stopped (None: it did not)."""
     out = io.StringIO()
     try:
-        with contextlib.redirect_stdout(out):
-            setup.install(*args)
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            setup.install_and_note(*(args or [False]))
     except SystemExit as e:
         return out.getvalue(), str(e.code)
     return out.getvalue(), None
@@ -133,6 +134,8 @@ try:
     # A TV without the encoder, or with PicCap on: nothing changes.
     script(BIN + "/gst-launch-1.0", "echo 'WARNING: erroneous pipeline: no element \"rvenc\"'; exit 1")
     assert "encoder" in attempt()[1]
+    with open(setup.INSTALL_ERROR) as f:  # kept for a report
+        assert "encoder" in f.read()
     script(BIN + "/gst-launch-1.0", "exit 0")
     run_engine(setup.PICCAP)
     os.symlink(TARGET, setup.PICCAP_BOOT)
@@ -150,6 +153,7 @@ try:
     for _ in range(2):
         out, why = attempt(True)
         assert why is None and "lights: connected to 127.0.0.1" in out, (out, why)
+        assert not os.path.exists(setup.INSTALL_ERROR)
         assert config() == dict(piccap_config, replay=True, autostart=True)
         assert setup.running(OURS) and not setup.piccap_running() and not os.path.lexists(setup.PICCAP_BOOT)
         assert os.access(setup.HOOK, os.X_OK)
