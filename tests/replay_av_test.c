@@ -3,7 +3,9 @@
 // pipeline (x264enc instead of the TV's rvenc). Saves a clip with the real save
 // script while recording. tests/check_clip.py then measures the clip.
 //
-// usage: replay_av_test DIR RECORD_SECONDS CLIP_SECONDS audio|silent [KILL_ENCODER_AT]
+// With REAL_ENCODER set it keeps the TV's own encoder, to run on the TV.
+//
+// usage: replay_av_test DIR RECORD_SECONDS CLIP_SECONDS aac|ac3|silent [KILL_ENCODER_AT]
 #include "replay.h"
 #include "utils.h"
 #include <assert.h>
@@ -15,7 +17,8 @@
 int main(int argc, char** argv)
 {
     assert(argc >= 5);
-    const int w = 320, h = 180;
+    const int real = getenv("REAL_ENCODER") != NULL;
+    const int w = real ? 1280 : 320, h = real ? 720 : 180;
     const char* dir = argv[1];
     const double seconds = atof(argv[2]);
     const double kill_at = argc > 5 ? atof(argv[5]) : -1;
@@ -23,7 +26,8 @@ int main(int argc, char** argv)
     replay_config_t cfg = {
         .width = w, .height = h, .fps = 30, .bitrate = 1000000, .seconds = 60,
         .segment_seconds = 2, .dir = dir, .encoder_opts = "", .pipeline = "",
-        .audio_device = strcmp(argv[4], "audio") == 0 ? "hw:0,10" : NULL,
+        .audio_device = strcmp(argv[4], "silent") != 0 ? "hw:0,10" : NULL,
+        .audio_aac = strcmp(argv[4], "aac") == 0,
     };
     char built[2048], pipeline[2048];
     assert(replay_build_pipeline(&cfg, built, sizeof(built)) == 0);
@@ -32,7 +36,7 @@ int main(int argc, char** argv)
     assert(from && to);
     snprintf(pipeline, sizeof(pipeline), "%.*s ! x264enc tune=zerolatency bitrate=1000 key-int-max=20%s",
         (int)(from - built), built, to);
-    cfg.pipeline = pipeline;
+    cfg.pipeline = real ? "" : pipeline;
 
     char t0[32];
     const uint64_t start = getticks_us();

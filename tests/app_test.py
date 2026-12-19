@@ -47,7 +47,7 @@ def clips():
 
 # 70 s of picture and sound in 2 s segments, dated as the recorder would leave them.
 subprocess.run("ffmpeg -v error -f lavfi -i testsrc2=s=320x180:r=30:d=70 -f lavfi -i sine=d=70:r=48000 "
-               "-c:v libx264 -preset ultrafast -g 20 -bf 0 -pix_fmt yuv420p -c:a ac3 -ac 2 "
+               "-c:v libx264 -preset ultrafast -g 20 -bf 0 -pix_fmt yuv420p -c:a aac -ac 2 "
                "-f segment -segment_time 2 -segment_format mpegts %s/seg%%06d.ts" % RING, shell=True, check=True)
 segs = sorted(os.listdir(RING))
 
@@ -79,6 +79,7 @@ def save():
 
 def fake(name, mb, age):
     with open(os.path.join(CLIPS, name), "wb") as f:
+        f.write(b"\0\0\0\x08ftyp\0\0\0\x08moov")
         f.truncate(mb << 20)
     os.utime(os.path.join(CLIPS, name), (time.time() - age,) * 2)
 
@@ -154,6 +155,7 @@ try:
         assert r.status == want, (r.status, data)
 
     both = library()["clips"]
+    assert [c["sound"] for c in both] == ["aac", None]
     assert [c["token"] for c in both][0] == token and len(both) == 2 and 59 <= both[0]["duration"] <= 63, both
     path = os.path.join(CLIPS, [n for n in clips() if n != "replay-found.mp4"][0])
     whole = open(path, "rb").read()

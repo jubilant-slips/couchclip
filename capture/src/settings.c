@@ -41,6 +41,7 @@ void settings_init(settings_t* settings)
     // Off by default: capture devices differ per model, and some are microphones.
     settings->replay_audio = false;
     settings->replay_audio_device = strdup("hw:0,10");
+    settings->replay_audio_codec = strdup("aac");
     settings->replay_audio_delay_ms = 0;
 }
 
@@ -133,6 +134,7 @@ int settings_load_json(settings_t* settings, jvalue_ref source)
     if ((value = jobject_get(source, j_cstr_to_buffer("replay-audio"))) && jis_boolean(value))
         jboolean_get(value, &settings->replay_audio);
     load_string(source, "replay-audio-device", &settings->replay_audio_device);
+    load_string(source, "replay-audio-codec", &settings->replay_audio_codec);
     if ((value = jobject_get(source, j_cstr_to_buffer("replay-audio-delay-ms"))) && jis_number(value))
         jnumber_get_i32(value, &settings->replay_audio_delay_ms);
 
@@ -176,6 +178,7 @@ int settings_save_json(settings_t* settings, jvalue_ref target)
     jobject_set(target, j_cstr_to_buffer("replay-pipeline"), jstring_create(settings->replay_pipeline));
     jobject_set(target, j_cstr_to_buffer("replay-audio"), jboolean_create(settings->replay_audio));
     jobject_set(target, j_cstr_to_buffer("replay-audio-device"), jstring_create(settings->replay_audio_device));
+    jobject_set(target, j_cstr_to_buffer("replay-audio-codec"), jstring_create(settings->replay_audio_codec));
     jobject_set(target, j_cstr_to_buffer("replay-audio-delay-ms"), jnumber_create_i32(settings->replay_audio_delay_ms));
 
     return 0;

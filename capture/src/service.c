@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <luna-service2/lunaservice.h>
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -210,6 +211,7 @@ int service_start(service_t* service)
             .encoder_opts = s->replay_encoder_opts,
             .pipeline = s->replay_pipeline,
             .audio_device = s->replay_audio ? s->replay_audio_device : NULL,
+            .audio_aac = strcmp(s->replay_audio_codec, "ac3") != 0,
             .audio_delay_ms = s->replay_audio_delay_ms,
         };
         // Replay failing must never take the ambient lights down with it.

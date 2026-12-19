@@ -30,6 +30,7 @@ typedef struct _replay_config {
     const char* encoder_opts; // extra rvenc properties, may be empty
     const char* pipeline; // full gst-launch pipeline override, may be empty
     const char* audio_device; // ALSA capture device, e.g. hw:0,10; NULL or empty = no sound
+    bool audio_aac; // AAC sound where the TV can encode it, else AC-3
     int audio_delay_ms; // moves the sound later (> 0) or earlier (< 0) in the clip
 } replay_config_t;
 

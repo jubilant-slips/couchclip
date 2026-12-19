@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "replay.h"
 #include "log.h"
+#include "replay_aac.h"
 #include "replay_audio.h"
 #include "utils.h"
 
@@ -146,9 +147,14 @@ int replay_build_pipeline(const replay_config_t* c, char* out, size_t out_size)
     // thread writes I420 and videoconvert produces NV12. rvenc ignores
     // keyframe requests (GOP is 20 frames), so segment length varies and the
     // replay thread prunes old segments by age instead of max-files.
-    // Sound arrives as raw PCM on fd 3. AC-3 because the TV has no AAC encoder.
+    // Sound arrives on fd 3: as AAC, or as raw PCM to encode to AC-3, because the
+    // TV's GStreamer has no AAC encoder.
     char audio[512] = "";
-    if (has_audio(c)) {
+    if (has_audio(c) && c->audio_aac) {
+        snprintf(audio, sizeof(audio),
+            " fdsrc fd=3 ! 'audio/mpeg,mpegversion=4,stream-format=adts' ! aacparse"
+            " ! queue max-size-buffers=0 max-size-bytes=0 max-size-time=3000000000 ! mux.audio_0");
+    } else if (has_audio(c)) {
         snprintf(audio, sizeof(audio),
             " fdsrc fd=3 ! rawaudioparse format=pcm pcm-format=s16le sample-rate=%d num-channels=%d"
             " ! queue max-size-buffers=0 max-size-bytes=0 max-size-time=3000000000"
@@ -549,6 +555,7 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     }
 
     this->cfg = *cfg;
+    this->cfg.audio_aac = has_audio(cfg) && cfg->audio_aac && replay_aac_available();
     snprintf(this->dir, sizeof(this->dir), "%s", cfg->dir);
     snprintf(this->encoder_opts, sizeof(this->encoder_opts), "%s", cfg->encoder_opts ? cfg->encoder_opts : "");
     this->cfg.dir = this->dir;
@@ -593,7 +600,7 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     this->encoder_fd = -1;
     this->encoder_pid = -1;
     if (has_audio(cfg)) {
-        this->audio = replay_audio_start(cfg->audio_device, cfg->audio_delay_ms, this->dir);
+        this->audio = replay_audio_start(cfg->audio_device, cfg->audio_delay_ms, this->cfg.audio_aac, this->dir);
         if (this->audio == NULL) {
             replay_stop(this);
             return NULL;

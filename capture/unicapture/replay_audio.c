@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "replay_audio.h"
 #include "log.h"
+#include "replay_aac.h"
 #include "utils.h"
 
 #include <errno.h>
@@ -13,6 +14,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -30,11 +33,13 @@
 #define MAX_GAP MS(200) // no sound for this long: fill with silence
 
 #define RECORDER_RETRY_US 5000000
+#define AAC_BITRATE 160000
 
 struct _replay_audio {
     char device[64];
     char log_path[512];
     int64_t delay_frames;
+    bool use_aac;
 
     bool running;
     pthread_t thread;
@@ -50,6 +55,10 @@ struct _replay_audio {
     int in_fd;
     uint64_t recorder_next_try;
     bool recorder_failed;
+    replay_aac_t* aac; // a new one for every run
+    int16_t aac_pcm[REPLAY_AAC_FRAMES * REPLAY_AUDIO_CHANNELS]; // not yet encoded
+    size_t aac_held; // bytes of it
+    uint8_t aac_out[REPLAY_AAC_MAX_BYTES];
 };
 
 static void recorder_open(replay_audio_t* this)
@@ -140,12 +149,45 @@ static bool write_out(replay_audio_t* this, unsigned run, const uint8_t* buf, si
     return len == 0;
 }
 
+// Sends sound to the encoder of the given run, encoded first when using AAC.
+// Sample N of the run stays sample N either way. Returns false if that encoder is
+// gone.
+static bool send_sound(replay_audio_t* this, unsigned run, const uint8_t* buf, size_t len)
+{
+    if (!this->use_aac) {
+        return write_out(this, run, buf, len);
+    }
+    while (len > 0) {
+        size_t n = sizeof(this->aac_pcm) - this->aac_held;
+        n = len < n ? len : n;
+        memcpy((uint8_t*)this->aac_pcm + this->aac_held, buf, n);
+        this->aac_held += n;
+        buf += n;
+        len -= n;
+        if (this->aac_held < sizeof(this->aac_pcm)) {
+            break;
+        }
+        this->aac_held = 0;
+        const int size = this->aac != NULL ? replay_aac_encode(this->aac, this->aac_pcm, this->aac_out) : -1;
+        if (size < 0) {
+            // End the sound rather than leave the encoder waiting for it.
+            ERR("replay audio: AAC encoding failed; no sound until the encoder restarts");
+            replay_audio_detach(this);
+            return false;
+        }
+        if (!write_out(this, run, this->aac_out, (size_t)size)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool write_silence(replay_audio_t* this, unsigned run, int64_t frames)
 {
     static const uint8_t zeros[CHUNK_FRAMES * FRAME_BYTES];
     while (frames > 0) {
         const int64_t n = frames < CHUNK_FRAMES ? frames : CHUNK_FRAMES;
-        if (!write_out(this, run, zeros, (size_t)n * FRAME_BYTES)) {
+        if (!send_sound(this, run, zeros, (size_t)n * FRAME_BYTES)) {
             return false;
         }
         frames -= n;
@@ -180,6 +222,9 @@ static void* audio_run(void* data)
     double drift = 0; // smoothed position error, in frames
     bool realign = true; // put the next sound exactly where it belongs
 
+    // Like the replay thread: the pipes hold seconds of sound, the lights do not wait.
+    setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 5);
+
     while (this->running) {
         if (this->in_fd < 0 && getticks_us() >= this->recorder_next_try) {
             recorder_open(this);
@@ -211,12 +256,18 @@ static void* audio_run(void* data)
         pthread_mutex_lock(&this->lock);
         const bool ready = this->out_fd >= 0 && this->epoch_us != 0;
         const uint64_t epoch = this->epoch_us;
-        if (this->run != run) {
-            run = this->run;
+        const bool new_run = this->run != run;
+        run = this->run;
+        pthread_mutex_unlock(&this->lock);
+        if (new_run) {
             written = 0;
             realign = true;
+            if (this->use_aac) {
+                replay_aac_close(this->aac);
+                this->aac = replay_aac_open(AAC_BITRATE);
+                this->aac_held = 0;
+            }
         }
-        pthread_mutex_unlock(&this->lock);
 
         const size_t got = (size_t)frames * FRAME_BYTES;
         uint8_t* sound = buf;
@@ -257,10 +308,10 @@ static void* audio_run(void* data)
                 if (drift > MAX_DRIFT && frames > 1) {
                     frames--;
                 }
-                ok = ok && write_out(this, run, sound, (size_t)frames * FRAME_BYTES);
+                ok = ok && send_sound(this, run, sound, (size_t)frames * FRAME_BYTES);
                 written += frames;
                 if (drift < -MAX_DRIFT && frames > 0) {
-                    ok = ok && write_out(this, run, sound + (frames - 1) * FRAME_BYTES, FRAME_BYTES);
+                    ok = ok && send_sound(this, run, sound + (frames - 1) * FRAME_BYTES, FRAME_BYTES);
                     written++;
                 }
             }
@@ -276,10 +327,11 @@ static void* audio_run(void* data)
     }
 
     recorder_close(this);
+    replay_aac_close(this->aac);
     return NULL;
 }
 
-replay_audio_t* replay_audio_start(const char* device, int delay_ms, const char* log_dir)
+replay_audio_t* replay_audio_start(const char* device, int delay_ms, bool aac, const char* log_dir)
 {
     replay_audio_t* this = calloc(1, sizeof(replay_audio_t));
     if (this == NULL) {
@@ -288,6 +340,7 @@ replay_audio_t* replay_audio_start(const char* device, int delay_ms, const char*
     snprintf(this->device, sizeof(this->device), "%s", device);
     snprintf(this->log_path, sizeof(this->log_path), "%s/arecord.log", log_dir);
     this->delay_frames = MS(delay_ms);
+    this->use_aac = aac;
     this->out_fd = -1;
     this->in_fd = -1;
     this->recorder_pid = -1;
@@ -300,7 +353,7 @@ replay_audio_t* replay_audio_start(const char* device, int delay_ms, const char*
         free(this);
         return NULL;
     }
-    INFO("replay audio: recording %s, delay %d ms", this->device, delay_ms);
+    INFO("replay audio: recording %s as %s, delay %d ms", this->device, aac ? "AAC" : "AC-3", delay_ms);
     return this;
 }
 

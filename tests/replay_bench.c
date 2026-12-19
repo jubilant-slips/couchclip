@@ -24,6 +24,7 @@ int main(int argc, char** argv)
         .segment_seconds = 2, .dir = argv[1], .encoder_opts = "",
         .pipeline = strcmp(argv[7], "discard") == 0 ? "exec cat > /dev/null" : "",
         .audio_device = argc > 8 ? argv[8] : NULL,
+        .audio_aac = true,
     };
 
     // Moving stripes with some noise, so the encoder has real work.
