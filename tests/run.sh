@@ -1,0 +1,40 @@
+#!/bin/sh
+# Host tests, run in tests/Dockerfile (takes about a minute):
+#   docker build -t tv-replay-hosttest tests
+#   docker run --rm -v "$PWD:/work:ro" -w /work tv-replay-hosttest tests/run.sh
+set -eu
+T=$(mktemp -d)
+CC="gcc -std=gnu11 -O2 -Wall -Wextra -Icapture/src -Icapture/unicapture"
+SRC="capture/unicapture/replay.c capture/unicapture/replay_audio.c capture/src/utils.c tests/host_log.c"
+$CC -o "$T/host" tests/replay_host_test.c $SRC -lyuv -lpthread -lm
+$CC -o "$T/av" tests/replay_av_test.c $SRC -lyuv -lpthread -lm
+export PATH="$PWD/tests/fakebin:$PATH" PYTHONDONTWRITEBYTECODE=1
+gst-inspect-1.0 > /dev/null 2>&1 # build the plugin cache once, not in every test
+
+# name, record s, clip s, audio|silent, kill encoder at, checker arguments...
+av() {
+    name=$1 rec=$2 secs=$3 audio=$4 kill=$5
+    shift 5
+    mkdir "$T/$name"
+    # A private process namespace would be nicer; pkill only runs in "restart".
+    if "$T/av" "$T/$name" "$rec" "$secs" "$audio" $kill > "$T/$name.log" 2>&1 \
+        && python3 tests/check_clip.py "$(cat "$T/$name/clip.txt")" "$@" >> "$T/$name.log" 2>&1; then
+        echo "ok   $name: $(grep -h 'flashes' "$T/$name.log" | sed 's/^[^ ]* //')"
+    else
+        echo "FAIL $name"; sed 's/^/     /' "$T/$name.log"; touch "$T/failed"
+    fi
+}
+
+case "${1:-all}" in
+restart) av restart 32 12 audio 10 10 60 3 ;;
+all)
+    { "$T/host" > "$T/host.log" 2>&1 && echo "ok   pacing"; } || { cat "$T/host.log"; touch "$T/failed"; } &
+    av steady 30 20 audio "" 18 60 7 &
+    FAKE_PPM=1500 av fast-clock 45 20 audio "" 18 60 7 &
+    FAKE_PPM=-1500 av slow-clock 45 20 audio "" 18 60 7 &
+    FAKE_GAP=12-18 av device-lost 34 25 audio "" 23 60 5 &
+    FAKE_ABSENT=1 av no-device 15 10 audio "" 8 60 0 silent &
+    av no-audio 15 10 silent "" 8 60 0 notrack &
+    wait ;;
+esac
+[ ! -e "$T/failed" ]

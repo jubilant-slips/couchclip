@@ -25,6 +25,7 @@ without re-encoding.
 | `tools/tvreplay-save.sh` | Save the last N seconds as MP4 |
 | `tools/replay-config.example.json` | Replay keys to merge into PicCap's `config.json` |
 | `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
+| `tests/run.sh` | All host tests, including sound and picture sync (needs Docker) |
 
 ## Configuration
 
@@ -38,6 +39,18 @@ or `--replay` is passed on the command line. Other keys, with defaults:
 `gst-launch` override).
 
 The `rvenc` encoder on the B4 is limited to 1280x720 at 30 fps.
+
+### Sound
+
+Off by default. `"replay-audio": true` records the TV's sound as 48 kHz stereo
+AC-3 (the TV's GStreamer has no AAC encoder). `replay-audio-device` is the ALSA
+capture device, default `hw:0,10`, which carries the TV's sound on the B4. Other
+models differ, and some capture devices are microphones, so check before turning
+it on. `replay-audio-delay-ms` (default 0) moves the sound later, or earlier if
+negative. The device takes one user at a time, so it may conflict with Bluetooth
+audio; the clip has silence while it is unavailable.
+
+If the encoder has to restart, the buffer starts over.
 
 ## Build
 

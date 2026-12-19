@@ -5,7 +5,8 @@
  *
  * The capture thread offers every raw video/UI frame it acquires. The replay
  * thread blends them at the replay resolution on its own core and pipes NV12
- * into a GStreamer child process that encodes with the TV's hardware encoder
+ * into a GStreamer child process that encodes with the TV's hardware encoder,
+ * optionally together with the TV's sound (replay_audio.h),
  * and writes short MPEG-TS segments to a RAM-backed directory. Saving a clip
  * is done out of process (see tools/tvreplay-save.sh).
  *
@@ -29,6 +30,8 @@ typedef struct _replay_config {
     const char* dir; // segment directory, e.g. /tmp/tvreplay
     const char* encoder_opts; // extra rvenc properties, may be empty
     const char* pipeline; // full gst-launch pipeline override, may be empty
+    const char* audio_device; // ALSA capture device, e.g. hw:0,10; NULL or empty = no sound
+    int audio_delay_ms; // moves the sound later (> 0) or earlier (< 0) in the clip
 } replay_config_t;
 
 typedef struct _replay_state replay_state_t;

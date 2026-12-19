@@ -2,6 +2,7 @@ add_library(unicapture STATIC
         unicapture.c
         converter.c
         replay.c
+        replay_audio.c
 )
 set(UNICAPTURE_INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR} "${CMAKE_CURRENT_SOURCE_DIR}/../src")
 target_include_directories(unicapture PUBLIC ${UNICAPTURE_INCLUDE_DIRS})

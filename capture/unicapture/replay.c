@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "replay.h"
 #include "log.h"
+#include "replay_audio.h"
 #include "utils.h"
 
 #include <dirent.h>
@@ -56,6 +57,8 @@ struct _replay_state {
 
     bool running;
     pthread_t thread;
+
+    replay_audio_t* audio; // NULL without sound
 
     int encoder_fd;
     pid_t encoder_pid;
@@ -127,6 +130,11 @@ void replay_offer(replay_state_t* this, const frame_info_t* video, const frame_i
     pthread_mutex_unlock(&this->lock);
 }
 
+static bool has_audio(const replay_config_t* c)
+{
+    return c->audio_device != NULL && c->audio_device[0] != '\0';
+}
+
 int replay_build_pipeline(const replay_config_t* c, char* out, size_t out_size)
 {
     if (c->pipeline != NULL && c->pipeline[0] != '\0') {
@@ -142,6 +150,16 @@ int replay_build_pipeline(const replay_config_t* c, char* out, size_t out_size)
     // thread writes I420 and videoconvert produces NV12. rvenc ignores
     // keyframe requests (GOP is 20 frames), so segment length varies and the
     // replay thread prunes old segments by age instead of max-files.
+    // Sound arrives as raw PCM on fd 3. AC-3 because the TV has no AAC encoder.
+    char audio[512] = "";
+    if (has_audio(c)) {
+        snprintf(audio, sizeof(audio),
+            " fdsrc fd=3 ! rawaudioparse format=pcm pcm-format=s16le sample-rate=%d num-channels=%d"
+            " ! queue max-size-buffers=0 max-size-bytes=0 max-size-time=3000000000"
+            " ! audioconvert ! avenc_ac3 bitrate=192000 ! ac3parse ! mux.audio_0",
+            REPLAY_AUDIO_RATE, REPLAY_AUDIO_CHANNELS);
+    }
+
     int n = snprintf(out, out_size,
         "exec gst-launch-1.0 -q"
         " fdsrc fd=0 blocksize=%d"
@@ -152,12 +170,12 @@ int replay_build_pipeline(const replay_config_t* c, char* out, size_t out_size)
         " ! queue max-size-buffers=3"
         " ! rvenc target-bitrate=%d %s"
         " ! h264parse config-interval=-1"
-        " ! splitmuxsink muxer=mpegtsmux location=%s/seg%%06d.ts"
-        " max-size-time=%lld",
+        " ! splitmuxsink name=mux muxer=mpegtsmux location=%s/seg%%06d.ts"
+        " max-size-time=%lld%s",
         frame_size, c->width, c->height, c->fps,
         c->width, c->height,
         c->bitrate, c->encoder_opts ? c->encoder_opts : "",
-        c->dir, segment_ns);
+        c->dir, segment_ns, audio);
     return (n < 0 || (size_t)n >= out_size) ? -1 : 0;
 }
 
@@ -210,6 +228,9 @@ static void encoder_close(replay_state_t* this)
         close(this->encoder_fd);
         this->encoder_fd = -1;
     }
+    if (this->audio != NULL) {
+        replay_audio_detach(this->audio);
+    }
     if (this->encoder_pid > 0) {
         // Closing stdin sends EOS through the pipeline; give it a moment to
         // finalize the current segment before forcing it down.
@@ -229,10 +250,21 @@ static void encoder_close(replay_state_t* this)
 static int encoder_open(replay_state_t* this)
 {
     int fds[2];
-    if (pipe(fds) != 0) {
+    int audio_fds[2] = { -1, -1 };
+    if (pipe2(fds, O_CLOEXEC) != 0) {
         ERR("replay: pipe failed: %s", strerror(errno));
         return -1;
     }
+    if (this->audio != NULL && pipe2(audio_fds, O_CLOEXEC) != 0) {
+        ERR("replay: audio pipe failed: %s", strerror(errno));
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
+    }
+
+    // Segment names and timestamps start over with every encoder, so a clip
+    // can only be cut from one encoder's segments.
+    clear_segments(this->dir);
 
     char log_path[512];
     snprintf(log_path, sizeof(log_path), "%s/encoder.log", this->dir);
@@ -242,18 +274,32 @@ static int encoder_open(replay_state_t* this)
         ERR("replay: fork failed: %s", strerror(errno));
         close(fds[0]);
         close(fds[1]);
+        if (this->audio != NULL) {
+            close(audio_fds[0]);
+            close(audio_fds[1]);
+        }
         return -1;
     }
 
     if (pid == 0) {
         dup2(fds[0], STDIN_FILENO);
+        int first_unused = 3;
+        if (this->audio != NULL) {
+            // dup2 to the same number would leave close-on-exec set.
+            if (audio_fds[0] == 3) {
+                fcntl(3, F_SETFD, 0);
+            } else {
+                dup2(audio_fds[0], 3);
+            }
+            first_unused = 4;
+        }
         int log_fd = open(log_path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
         if (log_fd >= 0) {
             dup2(log_fd, STDOUT_FILENO);
             dup2(log_fd, STDERR_FILENO);
         }
         // Close everything else we inherited (capture device fds, sockets).
-        for (int fd = 3; fd < 1024; fd++) {
+        for (int fd = first_unused; fd < 1024; fd++) {
             close(fd);
         }
         signal(SIGPIPE, SIG_DFL);
@@ -262,8 +308,11 @@ static int encoder_open(replay_state_t* this)
     }
 
     close(fds[0]);
-    fcntl(fds[1], F_SETFD, FD_CLOEXEC);
     this->encoder_fd = fds[1];
+    if (this->audio != NULL) {
+        close(audio_fds[0]);
+        replay_audio_attach(this->audio, audio_fds[1]);
+    }
     this->encoder_pid = pid;
     INFO("replay: encoder started (pid %d)", (int)pid);
     return 0;
@@ -320,7 +369,8 @@ static void* replay_run(void* data)
     // the lights may not.
     setpriority(PRIO_PROCESS, (id_t)syscall(SYS_gettid), 5);
 
-    const uint64_t period_us = 1000000ULL / (uint64_t)this->cfg.fps;
+    const uint64_t fps = (uint64_t)this->cfg.fps;
+    const uint64_t period_us = 1000000ULL / fps;
     const int w = this->width;
     const int h = this->height;
 
@@ -331,6 +381,7 @@ static void* replay_run(void* data)
     bool have_out = false;
     enum ui_coverage coverage = UI_MIXED;
 
+    // Frame n of an encoder run belongs to real time clock_start + n / fps.
     uint64_t clock_start = 0;
     uint64_t written = 0;
     uint64_t stats_start = getticks_us();
@@ -411,13 +462,19 @@ static void* replay_run(void* data)
             if (clock_start == 0) {
                 clock_start = now;
                 written = 0;
+                if (this->audio != NULL) {
+                    replay_audio_set_epoch(this->audio, clock_start);
+                }
             }
-            uint64_t due = (now - clock_start) / period_us + 1;
-            if (due > written + (uint64_t)this->cfg.fps * 2) {
-                // Long stall (encoder restart, suspend): resync instead of bursting.
-                clock_start = now;
-                written = 0;
-                due = 1;
+            uint64_t due = (now - clock_start) * fps / 1000000 + 1;
+            if (due > written + fps * 2) {
+                // Long stall (slow encoder start, suspend): leave the gap out of
+                // the clip instead of bursting. The sound skips the same gap.
+                clock_start = now - written * 1000000 / fps;
+                due = written + 1;
+                if (this->audio != NULL) {
+                    replay_audio_set_epoch(this->audio, clock_start);
+                }
             }
             int n = 0;
             while (written < due && n < REPLAY_MAX_CATCHUP_FRAMES) {
@@ -453,7 +510,7 @@ static void* replay_run(void* data)
         }
 
         // Sleep until the next output tick or a new offer, whichever is first.
-        uint64_t next_tick = clock_start ? clock_start + written * period_us : now + period_us;
+        uint64_t next_tick = clock_start ? clock_start + written * 1000000 / fps : now + period_us;
         uint64_t wait_us = next_tick > now ? next_tick - now : 0;
         if (wait_us > 0) {
             struct timespec ts;
@@ -534,7 +591,6 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     }
 
     mkdir(this->dir, 0755);
-    clear_segments(this->dir);
 
     // A dead encoder must surface as EPIPE on write, not kill the service.
     signal(SIGPIPE, SIG_IGN);
@@ -543,6 +599,13 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     pthread_cond_init(&this->cond, NULL);
     this->encoder_fd = -1;
     this->encoder_pid = -1;
+    if (has_audio(cfg)) {
+        this->audio = replay_audio_start(cfg->audio_device, cfg->audio_delay_ms, this->dir);
+        if (this->audio == NULL) {
+            replay_stop(this);
+            return NULL;
+        }
+    }
     this->running = true;
 
     INFO("replay: %dx%d@%d, %d bps, %d s in %s, UI every %d frame(s)",
@@ -573,6 +636,7 @@ void replay_stop(replay_state_t* this)
         pthread_mutex_destroy(&this->lock);
         pthread_cond_destroy(&this->cond);
     }
+    replay_audio_stop(this->audio);
     free(this->box_video);
     free(this->work_video);
     free(this->box_ui);

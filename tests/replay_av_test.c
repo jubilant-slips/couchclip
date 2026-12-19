@@ -1,0 +1,69 @@
+// Records a screen that flashes white for 100 ms at every even second of the
+// monotonic clock, with the beeps of tests/fakebin/arecord, through the real
+// pipeline (x264enc instead of the TV's rvenc). Saves a clip with the real save
+// script while recording. tests/check_clip.py then measures the clip.
+//
+// usage: replay_av_test DIR RECORD_SECONDS CLIP_SECONDS audio|silent [KILL_ENCODER_AT]
+#include "replay.h"
+#include "utils.h"
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+int main(int argc, char** argv)
+{
+    assert(argc >= 5);
+    const int w = 320, h = 180;
+    const char* dir = argv[1];
+    const double seconds = atof(argv[2]);
+    const double kill_at = argc > 5 ? atof(argv[5]) : -1;
+
+    replay_config_t cfg = {
+        .width = w, .height = h, .fps = 30, .bitrate = 1000000, .seconds = 60,
+        .segment_seconds = 2, .ui_interval = 1, .dir = dir, .encoder_opts = "", .pipeline = "",
+        .audio_device = strcmp(argv[4], "audio") == 0 ? "hw:0,10" : NULL,
+    };
+    char built[2048], pipeline[2048];
+    assert(replay_build_pipeline(&cfg, built, sizeof(built)) == 0);
+    char* from = strstr(built, " ! rvscale");
+    char* to = strstr(built, " ! h264parse");
+    assert(from && to);
+    snprintf(pipeline, sizeof(pipeline), "%.*s ! x264enc tune=zerolatency bitrate=1000 key-int-max=20%s",
+        (int)(from - built), built, to);
+    cfg.pipeline = pipeline;
+
+    char t0[32];
+    const uint64_t start = getticks_us();
+    snprintf(t0, sizeof(t0), "%.6f", start / 1e6);
+    setenv("FAKE_T0", t0, 1);
+
+    replay_state_t* r = replay_start(&cfg);
+    assert(r);
+    uint8_t* buf = malloc((size_t)w * h * 3 / 2);
+    memset(buf + w * h, 128, (size_t)w * h / 2);
+    frame_info_t video = { .pixel_format = PIXFMT_YUV420_SEMI_PLANAR, .width = w, .height = h };
+    video.planes[0].buffer = buf;
+    video.planes[0].stride = w;
+    video.planes[1].buffer = buf + w * h;
+    video.planes[1].stride = w;
+
+    int killed = 0;
+    for (uint64_t now = start; now - start < seconds * 1e6; now = getticks_us()) {
+        memset(buf, now % 2000000 < 100000 ? 235 : 16, (size_t)w * h);
+        replay_offer(r, &video, NULL);
+        if (kill_at > 0 && !killed && now - start > kill_at * 1e6) {
+            killed = 1;
+            assert(system("pkill -KILL gst-launch") == 0);
+        }
+        usleep(8000);
+    }
+
+    char cmd[512];
+    snprintf(cmd, sizeof(cmd), "TVREPLAY_DIR=%s tools/tvreplay-save.sh %s > %s/clip.txt", dir, argv[3], dir);
+    const int saved = system(cmd);
+    replay_stop(r);
+    free(buf);
+    return saved == 0 ? 0 : 1;
+}
