@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>TV replay</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f4ef;--ink:#1b1d20;--soft:#6a675f;--btn:#1b1d20;--btn-ink:#f6f4ef}
+@media (prefers-color-scheme:dark){:root{--bg:#15171a;--ink:#f4f1ea;--soft:#a5a29a;--btn:#f4f1ea;--btn-ink:#15171a}}
+*{margin:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:17px/1.45 -apple-system,system-ui,sans-serif;
+  max-width:760px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px 32px}
+h1{font-size:22px;font-weight:650}
+#about{color:var(--soft);margin-top:2px}
+video{display:block;width:100%;aspect-ratio:16/9;margin:18px 0;border-radius:12px;background:#000}
+a.save{display:block;padding:15px;border-radius:12px;background:var(--btn);color:var(--btn-ink);text-align:center;text-decoration:none;font-weight:600}
+a.save:focus-visible{outline:3px solid #ffb454;outline-offset:3px}
+#note{color:var(--soft);margin-top:14px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<h1 id="title">Getting your clip</h1>
+<p id="about" role="status">The TV is still saving it.</p>
+<main id="clip" hidden>
+  <video id="video" controls playsinline preload="metadata"></video>
+  <a class="save" id="save">Download</a>
+  <p id="note" hidden>This browser may play the clip without sound. Download it and open it in VLC to hear it.</p>
+</main>
+<script>
+const base = location.pathname.replace(/\/$/, '');
+const $ = id => document.getElementById(id);
+const started = Date.now();
+function missing() {
+  $('title').textContent = 'This clip is gone';
+  $('about').textContent = 'It was deleted from the TV, or the link is not complete.';
+}
+async function load() {
+  let clip;
+  try {
+    const r = await fetch(base + '/status');
+    if (r.status === 404) return missing();
+    clip = await r.json();
+  } catch (e) {
+    $('about').textContent = 'Cannot reach the TV. Check that it is on and that you are on the same Wi-Fi.';
+    return setTimeout(load, 3000);
+  }
+  if (!clip.ready) {
+    if (!clip.saving || Date.now() - started > 120000) return missing();
+    return setTimeout(load, 1000);
+  }
+  const when = new Date(clip.saved * 1000);
+  $('title').textContent = 'TV replay';
+  $('about').textContent = when.toLocaleString([], { weekday: 'long', hour: 'numeric', minute: '2-digit' }) +
+    ', ' + Math.round(clip.duration) + ' seconds, ' + Math.max(1, Math.round(clip.size / 1e6)) + ' MB';
+  $('video').src = base + '/video.mp4?' + clip.size;
+  $('save').href = base + '/download';
+  $('note').hidden = !!$('video').canPlayType('audio/mp4; codecs="ac-3"');
+  $('clip').hidden = false;
+}
+load();
+</script>
+</body>
+</html>

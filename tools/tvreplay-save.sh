@@ -19,7 +19,8 @@
 # not link to mp4mux), otherwise gst-launch.
 #
 # Environment: TVREPLAY_DIR (default /tmp/tvreplay), TVREPLAY_CLIPS (default
-# $TVREPLAY_DIR/clips).
+# $TVREPLAY_DIR/clips), TVREPLAY_KEEP=1 (export keeps the snapshot, to cut another
+# length from it).
 set -eu
 
 DIR="${TVREPLAY_DIR:-/tmp/tvreplay}"
@@ -37,10 +38,13 @@ freeze() {
     snap="$DIR/$id"
     mkdir -p "$snap"
     newest=""
+    # One ln for all of them: quick, so the cut is close to the press. The
+    # oldest may be deleted by the ring meanwhile, which is fine.
+    ln $files "$snap/" 2>/dev/null || true
     for f in $files; do
-        ln "$f" "$snap/" 2>/dev/null || cp "$f" "$snap/"
         newest="$f"
     done
+    [ -e "$snap/${newest##*/}" ] || { rm -rf "$snap"; die "cannot hard-link in $DIR"; }
     # Size of the segment being written at the moment of the press.
     wc -c < "$newest" | tr -d ' ' > "$snap/.cut"
     date +%s > "$snap/.time"
@@ -89,7 +93,8 @@ export_clip() {
         cp "$snap/remux.log" "$CLIPS/.last-remux-error.log" 2>/dev/null || true
         die "remux failed, see $CLIPS/.last-remux-error.log"
     fi
-    rm -rf "$snap"
+    rm -f "$joined"
+    [ -n "${TVREPLAY_KEEP:-}" ] || rm -rf "$snap"
     echo "$clip"
 }
 

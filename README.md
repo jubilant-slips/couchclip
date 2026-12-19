@@ -22,10 +22,35 @@ without re-encoding.
 | Path | What |
 | --- | --- |
 | `capture/` | hyperion-webos fork; replay code in `unicapture/replay.c` |
+| `app/` | The save card on the TV, the clip server and the phone page |
+| `tools/install-tv.sh` | Install or remove `app/` on a TV |
 | `tools/tvreplay-save.sh` | Save the last N seconds as MP4 |
 | `tools/replay-config.example.json` | Replay keys to merge into PicCap's `config.json` |
 | `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
+| `tests/app_test.py` | Test of the clip server (needs Docker) |
 | `tests/run.sh` | All host tests, including sound and picture sync (needs Docker) |
+
+## Save button
+
+```sh
+tools/install-tv.sh TV_ADDRESS          # or: TV_ADDRESS remove
+```
+
+This adds the TV Replay app and a clip server, started at boot from
+`/var/lib/webosbrew/init.d/70-tvreplay`. Point a remote button at the app, for
+example with [Glasshouse](https://github.com/rorygallagher2024/glasshouse)
+(Remote, then the button, then TV Replay).
+
+Pressing the button saves the last 30 seconds and shows a card with a QR code to
+open the clip on a phone. The card can change the length to 15 seconds or a
+minute, or delete the clip. The buffer is held before the card is drawn, so the
+card is not in the clip. Pressing the button again closes the card. Clips stay in
+`/media/developer/tvreplay/clips`.
+
+The server listens on port 8095. Only the app on the TV can save or delete.
+Anyone on the network who has a clip's link can open that clip; links hold a
+random token and are not listed anywhere. It is plain HTTP, so do not forward
+the port. Sound is AC-3, which Chrome does not play; the phone page says so.
 
 ## Configuration
 
@@ -48,8 +73,10 @@ next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
 | 1080p30 | 26 fps, 28 ms | refused |
 | 1080p60 | 15 fps, 30 ms | refused |
 
-With real video, sound and the lights on, 720p30 runs at 30 fps and keeps the TV
-about 60% busy. Reading frames out of graphics memory is the expensive part: a
+With real video, sound and the lights on, 720p30 ran at 30 fps and kept the TV
+about 60% busy. Some video is captured at half its rate, though: a 29.97 fps
+YouTube video (1280x720) arrived at 15 fps, for the lights as well, with the
+recorder idle in between. Not solved yet. Reading frames out of graphics memory is the expensive part: a
 720p UI grab takes 7 ms plus 13 ms to copy, so it is done every third frame and
 the copy is spread over those three frames. Video costs under 1 ms per frame.
 
