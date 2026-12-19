@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #include "log.h"
 #include "service.h"
@@ -187,6 +188,13 @@ int main(int argc, char* argv[])
     } else {
         INFO("Running as a service");
         settings_load_file(&settings, SETTINGS_PERSISTENCE_PATH);
+        if (settings.replay_enabled && settings.replay_dir != NULL) {
+            char path[512];
+            mkdir(settings.replay_dir, 0755);
+            snprintf(path, sizeof(path), "%s/recorder.log", settings.replay_dir);
+            log_to_file(path);
+            INFO("Log opened by version %s", HYPERION_WEBOS_VERSION);
+        }
     }
 
     if ((ret = parse_options(argc, argv)) != 0) {

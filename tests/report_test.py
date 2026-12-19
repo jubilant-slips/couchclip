@@ -78,6 +78,7 @@ try:
     write(D + "/server.log", "GET /r/%s/clips\nGET /C/%s from 192.168.7.42\nsave: remux failed\n" % (KEY, TOKEN))
     write(D + "/install-error.txt", "the recorder did not start\n")
     write(T + "/tmp/tvreplay/encoder.log", "ERROR: from element rvenc0: no memory\n")
+    write(T + "/tmp/tvreplay/encoder.log.1", "ERROR: an earlier one, sent to 192.168.7.42\n")
     write(T + "/tmp/tvreplay/seg000001.ts", "x")
     def said(time, text, program="hyperion-webos"):
         return "2026-12-19T%sZ [51.02] user.info %s [] %s\n" % (time, program, text)
@@ -100,7 +101,7 @@ try:
     shutil.copy(shutil.which("sleep"), OURS + "/hyperion-webos")
     engine = subprocess.Popen([OURS + "/hyperion-webos", "600"])
     out = run("report")
-    for value in ("1.2.3", "      3 capture ERR {} vtDriver.cpp: first run failed: N", "Starting up (version: 1.2.3)", "save: remux failed", "no memory", "did not start",
+    for value in ("1.2.3", "      3 capture ERR {} vtDriver.cpp: first run failed: N", "Starting up (version: 1.2.3)", "save: remux failed", "no memory", "an earlier one", "did not start",
                   '"address": "[hidden]"', '"port": 19400', '"framerate": 29.5', "1 segments", "T12:00:02Z", "rtk"):
         assert value in out, (value, out)
     for value in PRIVATE:
@@ -108,6 +109,15 @@ try:
     start = out[out.index("from its last start"):out.index("Recorder, latest")]
     assert "1.2.3" in start and "1.2.2" not in start, out
     assert out.count("replay: composed") == 5 and len(out) < 60000, out
+
+    # The recorder's own log goes on where the TV blocks it, next to what the TV has of the library.
+    write(T + "/tmp/tvreplay/recorder.log.1", "2026-12-19T12:00:02.5Z hyperion-webos INFO {} main: Log opened by version 1.2.3\n")
+    write(T + "/tmp/tvreplay/recorder.log", "2026-12-19T12:30:00.5Z hyperion-webos ERR {} too late for the TV, 192.168.7.42\n")
+    out = run("report")
+    start = out[out.index("from its last start"):out.index("Recorder, latest")]
+    assert "Log opened by version 1.2.3" in start and "too late for the TV, [address]" in start, out
+    assert "      1 hyperion-webos ERR {} too late" in out and "      3 capture ERR {}" in out, out
+    assert "Starting up" not in out and "lamp-server" not in out, out
 
     # Lights on the TV itself: that says something, and is not private.
     write(D + "/config.json", '{"address":"127.0.0.1","port":19400}')

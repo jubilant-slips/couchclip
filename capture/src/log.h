@@ -16,6 +16,9 @@ typedef enum {
 
 void log_init(void);
 void log_set_level(LogLevel level);
+// Also log to this file. At LOG_FILE_MAX it becomes PATH.1, and a new one starts.
+void log_to_file(const char* path);
+#define LOG_FILE_MAX (256 * 1024)
 void log_printf(LogLevel level, const char* module, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
 
 #define LOG(level, ...) log_printf(level, __func__, __VA_ARGS__)

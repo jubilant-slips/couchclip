@@ -9,6 +9,7 @@ if [ "${1:-}" != loop ]; then
 fi
 export TVREPLAY_CLIPS="$D/clips" TVREPLAY_SAVE="$D/tvreplay-save.sh"
 while [ -f "$D/app/server.py" ]; do
+    [ ! -s "$D/server.log" ] || mv -f "$D/server.log" "$D/server.log.1"
     python3 "$D/app/server.py" > "$D/server.log" 2>&1
     sleep 5
 done

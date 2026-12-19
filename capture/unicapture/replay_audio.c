@@ -70,6 +70,7 @@ static void recorder_open(replay_audio_t* this)
     }
     // Room for about 5 s, so that a slow encoder start loses no sound.
     fcntl(fds[1], F_SETPIPE_SZ, 1 << 20);
+    keep_old_log(this->log_path);
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -243,13 +244,13 @@ static void* audio_run(void* data)
                 if (!this->recorder_failed) {
                     WARN("replay audio: no sound from %s (see %s); recording silence and retrying",
                         this->device, this->log_path);
-                    this->recorder_failed = true;
+                    __atomic_store_n(&this->recorder_failed, true, __ATOMIC_RELAXED);
                 }
                 recorder_close(this);
                 frames = 0;
             } else if (frames > 0 && this->recorder_failed) {
                 INFO("replay audio: sound from %s is back", this->device);
-                this->recorder_failed = false;
+                __atomic_store_n(&this->recorder_failed, false, __ATOMIC_RELAXED);
             }
         }
 
@@ -355,6 +356,11 @@ replay_audio_t* replay_audio_start(const char* device, int delay_ms, bool aac, c
     }
     INFO("replay audio: recording %s as %s, delay %d ms", this->device, aac ? "AAC" : "AC-3", delay_ms);
     return this;
+}
+
+bool replay_audio_lost(replay_audio_t* this)
+{
+    return __atomic_load_n(&this->recorder_failed, __ATOMIC_RELAXED);
 }
 
 void replay_audio_stop(replay_audio_t* this)

@@ -22,8 +22,9 @@ without re-encoding.
 
 You need a rooted TV with [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)
 and SSH access to it as root, and a TV with the `rvenc` encoder. Only the LG B4
-(OLED65B4AUA) has been tried. Build a package (see [Build](#build)), and run the
-installer in it:
+(OLED65B4AUA) has been tried, see [Tested TVs](#tested-tvs). Download a package from
+[Releases](https://github.com/jubilant-slips/tv-replay/releases), or build one (see
+[Build](#build)). Unpack it, and run the installer in it:
 
 ```sh
 ./install-tv.sh TV_ADDRESS          # only recording
@@ -67,6 +68,17 @@ settings, status and logs. It leaves out the serial number, network addresses, t
 links to your clips, and what other apps log. Issues are public, so read it before you
 post it.
 
+## Tested TVs
+
+| Model | webOS | Firmware | Chip | Result |
+| --- | --- | --- | --- | --- |
+| LG OLED65B4AUA (B4, 2024) | 10.3.2 | 33.31.75 | Realtek RTD2885P | Works: 720p30 with sound, with and without lights. See [Status](#status) for what was not tried |
+
+The encoder that TV Replay uses, `rvenc`, is Realtek's, so expect TVs with another
+chip to be refused by the installer. `check` tells. Others have written about their TV in
+[issues that start with "TV:"](https://github.com/jubilant-slips/tv-replay/issues?q=is%3Aissue+%22TV%3A%22+in%3Atitle);
+add yours, whether it works or not.
+
 ## Layout
 
 | Path | What |
@@ -79,6 +91,7 @@ post it.
 | `tools/replay-config.example.json` | The replay settings, with their defaults |
 | `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
 | `tests/app_test.py`, `tests/setup_test.py`, `tests/report_test.py` | Tests of the clip server, the installer and the report (need Docker) |
+| `tests/log_test.c` | Host test of the recorder's own log |
 | `tests/capture_test.c` | Host test of the capture loop, with and without lights |
 | `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |
 | `docs/findings.md` | What was measured on the TV, and how its hardware behaves |
@@ -225,6 +238,10 @@ flashes and beeps (`tests/replay_av_test.c`, `REAL_ENCODER=1`) the TV's recorder
 puts the sound within about 10 ms of the picture. Not checked yet: long runs, HDMI
 and protected sources, Bluetooth sound, and the offset with real video, which adds
 the TV's own capture delays.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -27,6 +27,10 @@ if [ "${PICCAP:-OFF}" = OFF ]; then
     cp capture/services.json "$ENGINE"/
     cp -r app tools/install-tv.sh tools/tv-report.sh "$PKG"/
     echo "$VERSION" > "$PKG/app/version.txt"
+    # The TV only takes a version of three numbers, which a release has.
+    if echo "$VERSION" | grep -qxE '[0-9]+\.[0-9]+\.[0-9]+'; then
+        sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"$VERSION\"/" "$PKG/app/appinfo.json"
+    fi
     rm -rf "$PKG/app/__pycache__"
 else
     ENGINE="$PKG"
@@ -38,4 +42,4 @@ cp -r LICENSE licenses "$PKG"/
 cp capture/LICENSE "$PKG/licenses/hyperion-webos.txt"
 arm-linux-strip "$ENGINE"/hyperion-webos "$ENGINE"/*.so
 tar czf "$PKG.tar.gz" -C dist "$NAME"
-sha256sum "$PKG.tar.gz"
+(cd dist && sha256sum "$NAME.tar.gz" | tee "$NAME.tar.gz.sha256")

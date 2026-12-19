@@ -121,3 +121,11 @@ it, PicCap's files are untouched, and PicCap is restarted at the end.
 - `tvreplay-save.sh export` removes its snapshot, so one press gives one length.
 - `libvtcapture.cpp` returns success when creating the capture driver throws, so
   a refused permission ends in a crash instead of an error message.
+
+### Logs
+
+- Programs log to `/var/log/dbg-log`, which is in memory and gone after a restart. The
+  TV turns it over every few minutes and keeps three or so older parts.
+- The TV's logger blocks a program that logs a lot. The last line then is
+  `NL_LOG_BLOCKED`. It blocked the recorder one second after a start. So the recorder
+  has its own log, `recorder.log` next to the segments, of at most twice 256 kB.

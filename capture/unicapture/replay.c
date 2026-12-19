@@ -63,7 +63,12 @@ struct _replay_state {
     int encoder_fd;
     pid_t encoder_pid;
     uint64_t encoder_next_try;
+
+    // Written by the replay thread, read for the status.
     int encoder_restarts;
+    int encoder_exit; // see replay_status_t
+    bool encoding;
+    double encoded_fps;
 };
 
 static void copy_or_scale_nv12(const frame_info_t* src, uint8_t* dst, int w, int h)
@@ -224,8 +229,17 @@ static void prune_segments(const char* dir, int max_age_s)
     closedir(d);
 }
 
-static void encoder_close(replay_state_t* this)
+// How the encoder ended: its exit status, or 128 + the signal, as in a shell.
+static int exit_code(int status)
 {
+    return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
+}
+
+// Returns how the encoder ended, or -1 if there was none.
+static int encoder_close(replay_state_t* this)
+{
+    int status = 0;
+    __atomic_store_n(&this->encoding, false, __ATOMIC_RELAXED);
     if (this->encoder_fd >= 0) {
         close(this->encoder_fd);
         this->encoder_fd = -1;
@@ -237,16 +251,18 @@ static void encoder_close(replay_state_t* this)
         // Closing stdin sends EOS through the pipeline; give it a moment to
         // finalize the current segment before forcing it down.
         for (int i = 0; i < 20; i++) {
-            if (waitpid(this->encoder_pid, NULL, WNOHANG) == this->encoder_pid) {
+            if (waitpid(this->encoder_pid, &status, WNOHANG) == this->encoder_pid) {
                 this->encoder_pid = -1;
-                return;
+                return exit_code(status);
             }
             usleep(100000);
         }
         kill(this->encoder_pid, SIGTERM);
-        waitpid(this->encoder_pid, NULL, 0);
+        waitpid(this->encoder_pid, &status, 0);
         this->encoder_pid = -1;
+        return exit_code(status);
     }
+    return -1;
 }
 
 static int encoder_open(replay_state_t* this)
@@ -270,6 +286,7 @@ static int encoder_open(replay_state_t* this)
 
     char log_path[512];
     snprintf(log_path, sizeof(log_path), "%s/encoder.log", this->dir);
+    keep_old_log(log_path);
 
     pid_t pid = fork();
     if (pid < 0) {
@@ -316,6 +333,7 @@ static int encoder_open(replay_state_t* this)
         replay_audio_attach(this->audio, audio_fds[1]);
     }
     this->encoder_pid = pid;
+    __atomic_store_n(&this->encoding, true, __ATOMIC_RELAXED);
     INFO("replay: encoder started (pid %d)", (int)pid);
     return 0;
 }
@@ -481,9 +499,11 @@ static void* replay_run(void* data)
             int n = 0;
             while (written < due && n < REPLAY_MAX_CATCHUP_FRAMES) {
                 if (write_all(this->encoder_fd, this->out_i420, this->nv12_size) != 0) {
-                    WARN("replay: encoder pipe closed (%s), restarting", strerror(errno));
-                    encoder_close(this);
-                    this->encoder_restarts++;
+                    const char* why = strerror(errno);
+                    const int code = encoder_close(this);
+                    WARN("replay: encoder pipe closed (%s), exit status %d, restarting", why, code);
+                    __atomic_store_n(&this->encoder_exit, code, __ATOMIC_RELAXED);
+                    __atomic_fetch_add(&this->encoder_restarts, 1, __ATOMIC_RELAXED);
                     this->encoder_next_try = getticks_us() + REPLAY_ENCODER_RETRY_US;
                     break;
                 }
@@ -503,10 +523,12 @@ static void* replay_run(void* data)
         }
         if (now - stats_start >= REPLAY_STATS_INTERVAL_US) {
             double secs = (now - stats_start) / 1e6;
+            double encoded = stat_written / secs;
+            __atomic_store(&this->encoded_fps, &encoded, __ATOMIC_RELAXED);
             INFO("replay: composed %.1f fps (avg %llu us), encoded %.1f fps, repeats %llu, encoder restarts %d",
                 stat_composed / secs,
                 (unsigned long long)(stat_composed ? stat_compose_us / stat_composed : 0),
-                stat_written / secs, (unsigned long long)stat_dups, this->encoder_restarts);
+                encoded, (unsigned long long)stat_dups, this->encoder_restarts);
             stats_start = now;
             stat_composed = stat_written = stat_dups = stat_compose_us = 0;
         }
@@ -599,6 +621,7 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     pthread_cond_init(&this->cond, NULL);
     this->encoder_fd = -1;
     this->encoder_pid = -1;
+    this->encoder_exit = -1;
     if (has_audio(cfg)) {
         this->audio = replay_audio_start(cfg->audio_device, cfg->audio_delay_ms, this->cfg.audio_aac, this->dir);
         if (this->audio == NULL) {
@@ -620,6 +643,16 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     }
 
     return this;
+}
+
+void replay_get_status(replay_state_t* this, replay_status_t* status)
+{
+    status->encoding = __atomic_load_n(&this->encoding, __ATOMIC_RELAXED);
+    __atomic_load(&this->encoded_fps, &status->fps, __ATOMIC_RELAXED);
+    status->restarts = __atomic_load_n(&this->encoder_restarts, __ATOMIC_RELAXED);
+    status->last_exit = __atomic_load_n(&this->encoder_exit, __ATOMIC_RELAXED);
+    status->sound = this->audio == NULL ? NULL : this->cfg.audio_aac ? "aac" : "ac3";
+    status->sound_lost = this->audio != NULL && replay_audio_lost(this->audio);
 }
 
 void replay_stop(replay_state_t* this)
