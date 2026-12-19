@@ -11,7 +11,7 @@ T = tempfile.mkdtemp()
 BIN, D = T + "/bin", T + "/media/developer/tvreplay"
 SERVICES = T + "/media/developer/apps/usr/palm/services/"
 OURS = SERVICES + "org.tvreplay.app.service"
-KEY, TOKEN = "Zx9-_secretKEY12", "ABCDEFGH234567"
+KEY, TOKEN = "aB-_" * 4, "CLIP234" * 2  # made up, as long as real ones
 PRIVATE = ["192.168.7.42", "lamp-server.home", "SERIAL123", "a4:36:c7:01:02:03", "fe80::a636:c7ff:fe01:203",
            "2001:db8:1:2:3:4:5:6", KEY, TOKEN, "NetflixTitle", "HomeWifi", "PRIVATE KEY", ".tls-"]
 engine = None
