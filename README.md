@@ -186,3 +186,20 @@ flashes and beeps (`tests/replay_av_test.c`, `REAL_ENCODER=1`) the TV's recorder
 puts the sound within about 10 ms of the picture. Not checked yet: long runs, HDMI
 and protected sources, Bluetooth sound, and the offset with real video, which adds
 the TV's own capture delays.
+
+## License
+
+[MIT](LICENSE). It includes or is built with other people's work, which keeps its
+own license:
+
+| What | License |
+| --- | --- |
+| `capture/`, from [hyperion-webos](https://github.com/webosbrew/hyperion-webos) | [MIT](capture/LICENSE), webOS Brew |
+| `capture/tv-native-apis/` | [Unlicense](capture/tv-native-apis/LICENSE) |
+| `app/qr.js`, from [Glasshouse](https://github.com/rorygallagher2024/glasshouse) | MIT, Rory Gallagher, in the file |
+| `capture/third_party/ffmpeg-5.0/`, headers only | [LGPL 2.1](capture/third_party/ffmpeg-5.0/COPYING.LGPLv2.1), FFmpeg |
+| [libyuv](https://github.com/lemenkov/libyuv), in the built recorder | [BSD](licenses/libyuv.txt) |
+| [flatcc](https://github.com/dvidelabs/flatcc), in the built recorder | [Apache 2.0](licenses/flatcc.txt) |
+
+Packages carry the licenses of what is in the recorder in `licenses/`. FFmpeg itself
+is not included: the recorder uses the TV's copy.

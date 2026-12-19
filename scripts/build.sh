@@ -32,6 +32,8 @@ else
 fi
 cp "$BUILD"/hyperion-webos "$BUILD"/lib*_backend.so "$ENGINE"/
 cp tools/tvreplay-save.sh tools/ts2mp4.py "$PKG"/
+cp -r LICENSE licenses "$PKG"/
+cp capture/LICENSE "$PKG/licenses/hyperion-webos.txt"
 arm-linux-strip "$ENGINE"/hyperion-webos "$ENGINE"/*.so
 tar czf "$PKG.tar.gz" -C dist "$NAME"
 sha256sum "$PKG.tar.gz"
