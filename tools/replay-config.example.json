@@ -10,7 +10,7 @@
   "replay-dir": "/tmp/tvreplay",
   "replay-encoder-opts": "",
   "replay-pipeline": "",
-  "replay-audio": true,
+  "replay-audio": false,
   "replay-audio-device": "hw:0,10",
   "replay-audio-codec": "aac",
   "replay-audio-delay-ms": 0

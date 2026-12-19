@@ -3,7 +3,8 @@
 #
 #   tv-live-test.sh TAG SECONDS UI_INTERVAL [orig]
 #
-# Runs on the TV as root. Unpack the package into /tmp/tvreplay-test/pkg first.
+# Runs on the TV as root. Build with PICCAP=ON scripts/build.sh, and unpack the
+# package into /tmp/tvreplay-test/pkg first.
 # "orig" runs PicCap's own binary instead, to measure its normal frame rate.
 # The build is bind-mounted over PicCap's folder in a private mount namespace,
 # so PicCap's files never change. PicCap is restarted when the time is up, when
@@ -26,7 +27,7 @@ rm -rf $T/inst; cp -r $T/pkg $T/inst; cp $D/services.json $T/inst/
 python3 - $P $D $T $3 <<'PY'
 import json,sys
 p,d,t,ui=sys.argv[1:]
-c=json.load(open(d+'/config.json')); r=json.load(open(t+'/pkg/replay-config.example.json')); r['replay-ui-interval']=int(ui); assert r['replay-pipeline']=='' and r['replay-audio']; c.update(r); json.dump(c,open(t+'/inst/config.json','w'))
+c=json.load(open(d+'/config.json')); r=json.load(open(t+'/pkg/replay-config.example.json')); r['replay-ui-interval']=int(ui); r['replay-audio']=True; assert r['replay-pipeline']==''; c.update(r); json.dump(c,open(t+'/inst/config.json','w'))
 env=[e for e in open('/proc/%s/environ'%p,'rb').read().split(b'\0') if b'=' in e]
 open(t+'/env','wb').write(b'\0'.join(env))
 open(t+'/launch.py','w').write("import os\ne=dict(x.split(b'=',1) for x in open('%s/env','rb').read().split(b'\\0'))\nos.chdir('/')\nos.execve('%s/hyperion-webos',['%s/hyperion-webos','-v'],e)\n"%(t,d,d))

@@ -1,14 +1,15 @@
 # tv-replay
 
 Save the last 15 to 60 seconds of what is on a rooted LG webOS TV, like a
-console's share button, while PicCap and HyperHDR ambient lighting keep running.
+console's share button. It works by itself, and can feed Hyperion or HyperHDR
+ambient lighting at the same time.
 
-The TV allows only one capture client, so tv-replay is built into PicCap's
+The TV allows only one capture client, so tv-replay is built on PicCap's
 capture engine ([hyperion-webos](https://github.com/webosbrew/hyperion-webos),
-MIT). One capture feeds two outputs:
+MIT), and takes PicCap's place if you have lights. One capture feeds both:
 
-- **Ambient:** frames are scaled down to PicCap's configured size and sent to
-  HyperHDR exactly as before.
+- **Ambient** (only with a Hyperion or HyperHDR server set): frames are scaled
+  down to the configured size and sent on, as PicCap does.
 - **Replay:** a separate, lower-priority thread blends video and UI at 720p and
   pipes NV12 into a GStreamer child (`rvscale ! rvenc ! splitmuxsink`), which
   keeps rolling 2 s MPEG-TS segments in `/tmp/tvreplay`. If replay falls behind
@@ -17,29 +18,52 @@ MIT). One capture feeds two outputs:
 `tools/tvreplay-save.sh 30` joins the newest segments and remuxes them to MP4
 without re-encoding.
 
+## Install
+
+You need a rooted TV with [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel)
+and SSH access to it as root, and a TV with the `rvenc` encoder. Only the LG B4
+(OLED65B4AUA) has been tried. Build a package (see [Build](#build)), and run the
+installer in it:
+
+```sh
+./install-tv.sh TV_ADDRESS          # only recording
+./install-tv.sh TV_ADDRESS lights   # recording and ambient lighting
+./install-tv.sh TV_ADDRESS remove
+```
+
+**If you use PicCap for lights**, choose `lights`. TV Replay copies PicCap's
+settings, turns PicCap off, and sends the same picture to the same Hyperion or
+HyperHDR server. PicCap stays installed with its settings. `remove` turns it back
+on, and so does the installer if the recorder does not start. Do not open PicCap
+meanwhile: that starts its capture, and the TV allows only one.
+
+Without `lights`, the installer stops if PicCap is on.
+
+Settings are in `/media/developer/tvreplay/config.json` on the TV, and survive
+updates. `address` and `port` are the Hyperion server's; without an `address` it
+only records. The other keys are in [Configuration](#configuration). Restart the
+TV after a change.
+
 ## Layout
 
 | Path | What |
 | --- | --- |
 | `capture/` | hyperion-webos fork; replay code in `unicapture/replay.c` |
 | `app/` | The card on the TV, the clip server and the phone page |
-| `tools/install-tv.sh` | Install or remove `app/` on a TV |
+| `tools/install-tv.sh` | Install or remove a package on a TV; `app/setup.py` is its half on the TV |
 | `tools/tvreplay-save.sh` | Save the last N seconds as MP4 |
-| `tools/replay-config.example.json` | Replay keys to merge into PicCap's `config.json` |
+| `tools/replay-config.example.json` | The replay settings, with their defaults |
 | `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
-| `tests/app_test.py` | Test of the clip server (needs Docker) |
+| `tests/app_test.py`, `tests/setup_test.py` | Tests of the clip server and the installer (need Docker) |
+| `tests/capture_test.c` | Host test of the capture loop, with and without lights |
 | `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |
 | `docs/findings.md` | What was measured on the TV, and how its hardware behaves |
 | `tests/run.sh` | All host tests, including sound and picture sync (needs Docker) |
 
 ## Save button
 
-```sh
-tools/install-tv.sh TV_ADDRESS          # or: TV_ADDRESS remove
-```
-
-This adds the TV Replay app and a clip server, started at boot from
-`/var/lib/webosbrew/init.d/70-tvreplay`. Point a remote button at the app, for
+The installer adds the TV Replay app, the recorder as its service, and a clip
+server that starts both at boot from `/var/lib/webosbrew/init.d/70-tvreplay`. Point a remote button at the app, for
 example with [Glasshouse](https://github.com/rorygallagher2024/glasshouse)
 (Remote, then the button, then TV Replay).
 
@@ -73,9 +97,7 @@ Chrome; the phone page says so.
 
 ## Configuration
 
-Replay is off unless `"replay": true` is in PicCap's config
-(`/media/developer/apps/usr/palm/services/org.webosbrew.piccap.service/config.json`)
-or `--replay` is passed on the command line. Other keys, with defaults:
+The installer sets `"replay": true` and `"autostart": true`. Other keys, with defaults:
 `replay-width` 1280, `replay-height` 720, `replay-fps` 30, `replay-bitrate`
 4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
 3 (refresh the UI layer every N frames), `replay-dir` `/tmp/tvreplay`,
@@ -104,8 +126,9 @@ video playing, and restarts the capture when they do not fit
 (`unicapture/rate_check.c`), about 2.5 seconds after such a change. The lights
 keep their last colours for that moment. This runs only with `libvtcapture`.
 
-The engine can only open `libvtcapture` from PicCap's install path; from anywhere
-else it cannot capture the video layer.
+The engine can only open `libvtcapture` when it runs as an installed service that
+Homebrew Channel has elevated; from `/tmp`, for example, it cannot capture the
+video layer.
 
 ### Sound
 
@@ -124,7 +147,17 @@ If the encoder has to restart, the buffer starts over.
 
 ## Build
 
-Uses the same pinned toolchain as upstream hyperion-webos CI:
+With Docker, this makes `dist/tv-replay-VERSION.tar.gz`, ready to install:
+
+```sh
+docker build --platform linux/amd64 -t tv-replay-build docker
+docker run --rm --platform linux/amd64 -v "$PWD:/work" tv-replay-build
+```
+
+`-e PICCAP=ON` builds only the engine, under PicCap's service name, to replace the
+one inside PicCap by hand.
+
+Without Docker, it uses the same pinned toolchain as upstream hyperion-webos CI:
 
 ```sh
 curl -LO https://github.com/openlgtv/buildroot-nc4/releases/download/webos-b17b4cc/arm-webos-linux-gnueabi_sdk-buildroot.tar.gz
@@ -141,8 +174,14 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 
 ## Status
 
-Prototype. Works on an LG OLED65B4AUA, webOS 10.3.2, firmware 33.31.75: 720p30
-with sound, next to HyperHDR, in runs of under a minute. With made-up
+Prototype. The standalone package, installed with `lights` on the TV below, captured
+video and UI, fed HyperHDR and saved a clip with sound, in a run of a few minutes.
+After a reboot the lights came on and the save button worked. Installing without
+`lights` recorded and saved a clip, and `remove` turned PicCap back on. Not tried
+yet: runs of hours, standby, and HDMI sources.
+
+With the engine inside PicCap, it worked on an LG OLED65B4AUA, webOS 10.3.2,
+firmware 33.31.75: 720p30 with sound, next to HyperHDR. With made-up
 flashes and beeps (`tests/replay_av_test.c`, `REAL_ENCODER=1`) the TV's recorder
 puts the sound within about 10 ms of the picture. Not checked yet: long runs, HDMI
 and protected sources, Bluetooth sound, and the offset with real video, which adds

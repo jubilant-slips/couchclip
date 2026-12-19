@@ -23,6 +23,12 @@ extern bool LSRegisterPubPriv(const char* name, LSHandle** sh,
     bool public_bus,
     LSError* lserror) __attribute__((weak));
 
+// Without a Hyperion server there are no lights to feed, only the replay buffer.
+static bool has_lights(const settings_t* settings)
+{
+    return settings->unix_socket || (settings->address != NULL && settings->address[0] != '\0');
+}
+
 void* connection_loop(void* data)
 {
     service_t* service = (service_t*)data;
@@ -89,8 +95,8 @@ int service_init(service_t* service, settings_t* settings)
     service->unicapture.vsync = settings->vsync;
     service->unicapture.fps = settings->fps;
     service->unicapture.target_format = settings->send_nv12 ? PIXFMT_YUV420_SEMI_PLANAR : PIXFMT_RGB;
-    service->unicapture.callback = &service_feed_frame;
-    service->unicapture.callback_nv12 = &service_feed_nv12_frame;
+    service->unicapture.callback = has_lights(settings) ? &service_feed_frame : NULL;
+    service->unicapture.callback_nv12 = has_lights(settings) ? &service_feed_nv12_frame : NULL;
     service->unicapture.callback_data = (void*)service;
     service->unicapture.dump_frames = settings->dump_frames;
 
@@ -233,6 +239,11 @@ int service_start(service_t* service)
         return res;
     }
 
+    if (!has_lights(service->settings)) {
+        INFO("No Hyperion server set, only recording");
+        return 0;
+    }
+
     service->connection_loop_running = true;
     if (pthread_create(&service->connection_thread, NULL, connection_loop, service) != 0) {
         unicapture_stop(&service->unicapture);
@@ -252,9 +263,12 @@ int service_stop(service_t* service)
         return 1;
     }
 
+    const bool connecting = service->connection_loop_running;
     service->connection_loop_running = false;
     unicapture_stop(&service->unicapture);
-    pthread_join(service->connection_thread, NULL);
+    if (connecting) {
+        pthread_join(service->connection_thread, NULL);
+    }
     service->running = false;
 
     service->unicapture.replay = NULL;
@@ -364,6 +378,7 @@ bool service_method_set_settings(LSHandle* sh, LSMessage* msg, void* data)
             WARN("Settings save failed");
         }
 
+#ifdef TVREPLAY_PICCAP
         const char* startup_directory = "/var/lib/webosbrew/init.d";
         const char* startup_symlink = "/var/lib/webosbrew/init.d/piccapautostart";
         const char* startup_script = "/media/developer/apps/usr/palm/services/org.webosbrew.piccap.service/piccapautostart";
@@ -378,6 +393,7 @@ bool service_method_set_settings(LSHandle* sh, LSMessage* msg, void* data)
                 WARN("Startup symlink creation failed: %s", strerror(errno));
             }
         }
+#endif
     }
 
     bool destroyed = service_destroy(service) == 0;
@@ -493,7 +509,7 @@ static bool videooutput_callback(LSHandle* sh __attribute__((unused)), LSMessage
     }
     __atomic_store(&service->unicapture.source_fps, &source_fps, __ATOMIC_RELAXED);
 
-    if (service->settings->no_hdr) {
+    if (service->settings->no_hdr || !has_lights(service->settings)) {
         j_release(&parsed);
         return false;
     }
@@ -531,7 +547,7 @@ static bool picture_callback(LSHandle* sh __attribute__((unused)), LSMessage* ms
     jvalue_ref parsed;
     service_t* service = (service_t*)data;
 
-    if (service->settings->no_hdr) {
+    if (service->settings->no_hdr || !has_lights(service->settings)) {
         return false;
     }
 

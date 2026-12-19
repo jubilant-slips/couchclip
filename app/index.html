@@ -50,7 +50,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
   var BACK = { 461: 1, 8: 1 };
   var SHOWN_MS = 15000, BRIEF_MS = 1500, PROBLEM_MS = 8000;
   var PROBLEMS = {
-    off: ['Nothing to save', 'The replay recorder is not running. Check that PicCap is on.'],
+    off: ['Nothing to save', 'The recorder has only just started, or it is not running. Try again in a minute.'],
+    piccap: ['PicCap is on', 'Only one app can capture the screen. Turn PicCap off, then restart the TV.'],
     full: ['The TV is out of space', 'Delete clips from your phone or remove an app, then try again.'],
     none: ['TV Replay is not running', 'Its clip server did not answer. Restart the TV, then try again.'],
     failed: ['The clip was not saved', 'Something went wrong on the TV. Press the button to try again.']

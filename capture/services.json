@@ -1,0 +1,10 @@
+{
+  "id": "org.tvreplay.app.service",
+  "description": "TV Replay recorder",
+  "engine": "native",
+  "executable": "hyperion-webos",
+  "services": [{
+    "name": "org.tvreplay.app.service",
+    "description": "TV Replay recorder"
+  }]
+}

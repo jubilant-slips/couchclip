@@ -2,6 +2,7 @@
 # Cross-build tv-replay and package dist/tv-replay-<version>.tar.gz.
 # Run inside docker/Dockerfile, or on a Linux host with the webOS SDK in
 # /opt/arm-webos-linux-gnueabi_sdk-buildroot (host gcc is needed for flatcc).
+# PICCAP=ON builds only the engine, to run in place of the one inside PicCap.
 #   docker build -t tv-replay-build docker
 #   docker run --rm -v "$PWD:/work" tv-replay-build
 set -eu
@@ -11,14 +12,26 @@ BUILD="${BUILD_DIR:-build}"
 export PATH="$SDK/bin:$PATH"
 
 cmake -S capture -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_TOOLCHAIN_FILE="$SDK/share/buildroot/toolchainfile.cmake"
+    -DCMAKE_TOOLCHAIN_FILE="$SDK/share/buildroot/toolchainfile.cmake" -DPICCAP="${PICCAP:-OFF}"
 cmake --build "$BUILD" -j"$(nproc)"
 
-PKG="dist/tv-replay-$VERSION"
+NAME="tv-replay-$VERSION"
+[ "${PICCAP:-OFF}" = OFF ] || NAME="tv-replay-piccap-$VERSION"
+PKG="dist/$NAME"
 rm -rf "$PKG"
 mkdir -p "$PKG"
-cp "$BUILD"/hyperion-webos "$BUILD"/lib*_backend.so tools/tvreplay-save.sh tools/replay-config.example.json "$PKG"/
-[ -f tools/ts2mp4.py ] && cp tools/ts2mp4.py "$PKG"/
-arm-linux-strip "$PKG"/hyperion-webos "$PKG"/*.so
-tar czf "$PKG.tar.gz" -C dist "tv-replay-$VERSION"
+if [ "${PICCAP:-OFF}" = OFF ]; then
+    ENGINE="$PKG/engine"
+    mkdir "$ENGINE"
+    cp capture/services.json "$ENGINE"/
+    cp -r app tools/install-tv.sh "$PKG"/
+    rm -rf "$PKG/app/__pycache__"
+else
+    ENGINE="$PKG"
+    cp tools/replay-config.example.json "$PKG"/
+fi
+cp "$BUILD"/hyperion-webos "$BUILD"/lib*_backend.so "$ENGINE"/
+cp tools/tvreplay-save.sh tools/ts2mp4.py "$PKG"/
+arm-linux-strip "$ENGINE"/hyperion-webos "$ENGINE"/*.so
+tar czf "$PKG.tar.gz" -C dist "$NAME"
 sha256sum "$PKG.tar.gz"

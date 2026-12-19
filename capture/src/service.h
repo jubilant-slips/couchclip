@@ -6,8 +6,6 @@
 #include <glib.h>
 #include <pthread.h>
 
-#define SERVICE_NAME "org.webosbrew.piccap.service"
-
 typedef struct {
     bool running;
     bool connected;

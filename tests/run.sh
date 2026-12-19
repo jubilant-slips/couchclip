@@ -9,6 +9,8 @@ SRC="capture/unicapture/replay.c capture/unicapture/replay_audio.c capture/unica
 $CC -o "$T/host" tests/replay_host_test.c $SRC -lyuv -lpthread -lm -ldl
 $CC -o "$T/av" tests/replay_av_test.c $SRC -lyuv -lpthread -lm -ldl
 $CC -o "$T/rate" tests/rate_check_test.c capture/unicapture/rate_check.c
+$CC -Wno-format -fsanitize=address -o "$T/capture" tests/capture_test.c capture/unicapture/unicapture.c capture/unicapture/converter.c \
+    capture/unicapture/rate_check.c capture/src/utils.c tests/host_log.c -lyuv -lpthread -lm -ldl
 "$T/rate"
 export PATH="$PWD/tests/fakebin:$PATH" PYTHONDONTWRITEBYTECODE=1
 gst-inspect-1.0 > /dev/null 2>&1 # build the plugin cache once, not in every test
@@ -27,9 +29,13 @@ av() {
     fi
 }
 
+capture() { "$T/capture" 2> "$T/capture.log" || { cat "$T/capture.log"; touch "$T/failed"; }; }
+
 case "${1:-all}" in
 restart) av restart 32 12 aac 10 10 60 3 ;;
+capture) capture ;;
 all)
+    capture &
     { "$T/host" > "$T/host.log" 2>&1 && echo "ok   pacing"; } || { cat "$T/host.log"; touch "$T/failed"; } &
     av steady 30 20 aac "" 18 60 7 &
     av steady-ac3 30 20 ac3 "" 18 60 7 ac3 &

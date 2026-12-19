@@ -280,6 +280,8 @@ void* unicapture_run(void* data)
         // UI layer is grabbed every ui_interval frames, and that snapshot is
         // copied in as many slices, so that no single frame runs late.
         const bool replaying = this->replay != NULL && this->out_width > 0 && this->out_height > 0;
+        // Only recording: nothing needs the small picture.
+        const bool replay_only = replaying && this->callback == NULL && this->callback_nv12 == NULL && !this->dump_frames;
         const int ui_interval = replaying && this->ui_interval > 1 ? this->ui_interval : 1;
         if (!replaying || !this->ui_capture_running) {
             ui_held.pixel_format = PIXFMT_INVALID;
@@ -356,11 +358,14 @@ void* unicapture_run(void* data)
 
             // Scale down to the ambient size, so that everything below costs the
             // same as without the replay buffer.
-            if (new_ui) {
+            if (new_ui && !replay_only) {
                 scale_frame(&ui_small, &ui_small_buf, &ui_small_capacity, &ui_copy, this->out_width, this->out_height);
             }
+            if (new_ui && replay_only) {
+                ui_small.pixel_format = ui_copy.pixel_format; // says that there is a UI picture
+            }
             borrow_frame(&ui_frame, &ui_small);
-            if (video_frame.pixel_format == PIXFMT_YUV420_SEMI_PLANAR) {
+            if (!replay_only && video_frame.pixel_format == PIXFMT_YUV420_SEMI_PLANAR) {
                 const frame_info_t full = video_frame;
                 scale_frame(&video_frame, &video_small_buf, &video_small_capacity, &full, this->out_width, this->out_height);
             }
@@ -383,6 +388,12 @@ void* unicapture_run(void* data)
         }
 
         uint64_t frame_acquired = getticks_us();
+        const bool recorded = replay_only
+            && (ui_frame.pixel_format != PIXFMT_INVALID || video_frame.pixel_format != PIXFMT_INVALID);
+        if (replay_only) {
+            ui_frame.pixel_format = PIXFMT_INVALID;
+            video_frame.pixel_format = PIXFMT_INVALID;
+        }
         pixel_format_t target_format = this->target_format;
         pixel_format_t blend_format = (target_format == PIXFMT_RGB || target_format == PIXFMT_ARGB) ? PIXFMT_ARGB : PIXFMT_YUV420_SEMI_PLANAR;
 
@@ -498,8 +509,10 @@ void* unicapture_run(void* data)
                 converter_run(&final_converter, &video_frame_converted, &final_frame, target_format);
             }
         } else {
-            got_frame = false;
-            WARN("No valid frame to send...");
+            got_frame = recorded; // counts for the frame rate
+            if (!recorded) {
+                WARN("No valid frame to send...");
+            }
         }
 
         uint64_t frame_processed = getticks_us();
