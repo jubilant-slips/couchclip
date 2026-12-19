@@ -38,7 +38,18 @@ or `--replay` is passed on the command line. Other keys, with defaults:
 `replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
 `gst-launch` override).
 
-The `rvenc` encoder on the B4 is limited to 1280x720 at 30 fps.
+The `rvenc` encoder on the B4 refuses anything above 1280x720 at 30 fps. Measured
+next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
+
+| Mode | Blending (UI over video) | Encoder |
+| --- | --- | --- |
+| 720p30 | 28 fps, 16 ms per frame | works; 42.5 fps at most on its own |
+| 720p60 | 54 fps, 13 ms | refused |
+| 1080p30 | 26 fps, 28 ms | refused |
+| 1080p60 | 15 fps, 30 ms | refused |
+
+The engine can only open `libvtcapture` from PicCap's install path; from anywhere
+else it cannot capture the video layer.
 
 ### Sound
 

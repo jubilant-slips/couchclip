@@ -166,7 +166,7 @@ int replay_build_pipeline(const replay_config_t* c, char* out, size_t out_size)
         " ! rawvideoparse format=i420 width=%d height=%d framerate=%d/1"
         " ! queue max-size-buffers=3"
         " ! videoconvert ! video/x-raw,format=NV12"
-        " ! rvscale ! video/x-raw(memory:DMABuf),format=NV12,width=%d,height=%d"
+        " ! rvscale ! 'video/x-raw(memory:DMABuf),format=NV12,width=%d,height=%d'"
         " ! queue max-size-buffers=3"
         " ! rvenc target-bitrate=%d %s"
         " ! h264parse config-interval=-1"
