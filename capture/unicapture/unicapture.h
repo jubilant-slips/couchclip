@@ -93,14 +93,14 @@ typedef struct _unicapture_state {
 
     bool ui_capture_running;
     bool video_capture_running;
+    bool video_capture_restart; // asked for by the vsync thread, done by the main thread
+    uint64_t video_restarted; // when that was last asked for because of the frame rate, us
 
     double source_fps; // of the video playing, 0 when not known; set from any thread
-    pthread_mutex_t video_lock; // held while a video frame is in use, and to stop the capture
-    uint64_t video_restarted; // when, us
 
     bool vsync_thread_running;
     pthread_t vsync_thread;
-    pthread_mutex_t vsync_lock;
+    pthread_mutex_t vsync_lock; // for the three video_* above and vsync_thread_running
     pthread_cond_t vsync_cond;
 
     unicapture_imagedata_callback_t callback;

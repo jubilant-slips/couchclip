@@ -13,6 +13,15 @@ $CC -o "$T/rate" tests/rate_check_test.c capture/unicapture/rate_check.c
 $CC -Wno-format -fsanitize=address -o "$T/capture" tests/capture_test.c capture/unicapture/unicapture.c capture/unicapture/converter.c capture/unicapture/blend.c \
     capture/unicapture/rate_check.c capture/src/utils.c tests/host_log.c -lyuv -lpthread -lm -ldl
 $CC -Itests/fakeinclude -o "$T/log" tests/log_test.c capture/src/log.c capture/src/utils.c -lpthread
+# The same under ThreadSanitizer, only when asked for (tests/run.sh tsan), because it does not
+# start on every kernel. unicapture_stop() sets `running` without a lock, as upstream does.
+if [ "${1:-all}" = tsan ]; then
+    echo "race:unicapture_stop" > "$T/tsan.txt"
+    $CC -Wno-format -g -fsanitize=thread -o "$T/tsan" tests/capture_test.c capture/unicapture/unicapture.c capture/unicapture/converter.c \
+        capture/unicapture/blend.c capture/unicapture/rate_check.c capture/src/utils.c tests/host_log.c -lyuv -lpthread -lm -ldl
+    TSAN_OPTIONS="suppressions=$T/tsan.txt" "$T/tsan"
+    exit
+fi
 "$T/rate"
 "$T/log"
 "$T/blend"
