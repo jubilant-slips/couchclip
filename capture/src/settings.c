@@ -38,9 +38,9 @@ void settings_init(settings_t* settings)
     settings->replay_dir = strdup("/tmp/couchclip");
     settings->replay_encoder_opts = strdup("");
     settings->replay_pipeline = strdup("");
-    // Off by default: capture devices differ per model, and some are microphones.
-    settings->replay_audio = false;
-    settings->replay_audio_device = strdup("hw:0,10");
+    // Only devices known to carry the TV's sound are tried (sound_device.h).
+    settings->replay_audio = true;
+    settings->replay_audio_device = strdup("auto");
     settings->replay_audio_codec = strdup("aac");
     settings->replay_audio_delay_ms = 0;
 }

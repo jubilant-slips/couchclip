@@ -342,6 +342,8 @@ bool service_method_status(LSHandle* sh, LSMessage* msg, void* data)
         jobject_set(replay, j_cstr_to_buffer("lastExit"), rs.last_exit < 0 ? jnull() : jnumber_create_i32(rs.last_exit));
         jobject_set(replay, j_cstr_to_buffer("sound"), rs.sound ? jstring_create(rs.sound) : jnull());
         jobject_set(replay, j_cstr_to_buffer("soundLost"), jboolean_create(rs.sound_lost));
+        jobject_set(replay, j_cstr_to_buffer("soundDevice"), rs.sound_device[0] ? jstring_create(rs.sound_device) : jnull());
+        jobject_set(replay, j_cstr_to_buffer("soundHeard"), jboolean_create(rs.sound_heard));
     }
     jobject_set(jobj, j_cstr_to_buffer("replay"), replay);
 

@@ -5,10 +5,11 @@
 set -eu
 T=$(mktemp -d)
 CC="gcc -std=gnu11 -O2 -Wall -Wextra -Icapture/src -Icapture/unicapture"
-SRC="capture/unicapture/replay.c capture/unicapture/blend.c capture/unicapture/replay_audio.c capture/unicapture/replay_aac.c capture/src/utils.c tests/host_log.c"
+SRC="capture/unicapture/replay.c capture/unicapture/blend.c capture/unicapture/replay_audio.c capture/unicapture/replay_aac.c capture/unicapture/sound_device.c capture/src/utils.c tests/host_log.c"
 $CC -o "$T/host" tests/replay_host_test.c $SRC -lyuv -lpthread -lm -ldl
-$CC -o "$T/av" tests/replay_av_test.c $SRC -lyuv -lpthread -lm -ldl
+$CC -DPCM_LIST='getenv("FAKE_PCM")' -DQUIET_US=6000000 -o "$T/av" tests/replay_av_test.c $SRC -lyuv -lpthread -lm -ldl
 $CC -o "$T/blend" tests/blend_test.c capture/unicapture/blend.c -lyuv
+$CC -o "$T/sound" tests/sound_device_test.c capture/unicapture/sound_device.c
 $CC -o "$T/rate" tests/rate_check_test.c capture/unicapture/rate_check.c
 $CC -Wno-format -fsanitize=address -o "$T/capture" tests/capture_test.c capture/unicapture/unicapture.c capture/unicapture/converter.c capture/unicapture/blend.c \
     capture/unicapture/rate_check.c capture/src/utils.c tests/host_log.c -lyuv -lpthread -lm -ldl
@@ -23,6 +24,7 @@ if [ "${1:-all}" = tsan ]; then
     exit
 fi
 "$T/rate"
+"$T/sound"
 "$T/log"
 "$T/blend"
 export PATH="$PWD/tests/fakebin:$PATH" PYTHONDONTWRITEBYTECODE=1
@@ -42,6 +44,15 @@ av() {
     fi
 }
 
+# The same, but the recorder has to find the sound device: the one it should use, then as av.
+auto() {
+    want=$1
+    shift
+    DEVICE=auto WANT_DEVICE=$want FAKE_PCM=${FAKE_PCM:-$T/pcm} av "$@"
+}
+printf '00-12: MARS DSNOOP : MARS DSNOOP : capture 1\n00-13: MARS CAPTURE_TEST : MARS CAPTURE_TEST : capture 1\n' > "$T/pcm"
+printf '01-00: MARS2 FARFIELD : MARS PCM : capture 1\n' > "$T/pcm-mic"
+
 capture() { "$T/capture" 2> "$T/capture.log" || { cat "$T/capture.log"; touch "$T/failed"; }; }
 
 case "${1:-all}" in
@@ -57,6 +68,13 @@ all)
     FAKE_PPM=-1500 av slow-clock 45 20 aac "" 18 60 7 &
     FAKE_GAP=12-18 av device-lost 34 25 aac "" 23 60 5 &
     FAKE_ABSENT=1 av no-device 15 10 aac "" 8 60 0 silent &
+    auto plughw:0,13 auto 30 20 aac "" 18 60 7 &
+    FAKE_13=absent auto plughw:0,12 auto-busy 30 20 aac "" 18 60 7 &
+    FAKE_13=fast auto plughw:0,12 auto-fast 34 20 aac "" 18 60 7 &
+    FAKE_13=slow auto plughw:0,12 auto-slow 34 20 aac "" 18 60 7 &
+    FAKE_13=silent auto plughw:0,12 auto-silent 36 20 aac "" 18 60 7 &
+    FAKE_GAP=12-18 auto plughw:0,13 auto-lost 40 30 aac "" 28 60 5 &
+    FAKE_PCM=$T/pcm-mic auto "" auto-none 15 10 aac "" 8 60 0 silent &
     av no-audio 15 10 silent "" 8 60 0 notrack &
     wait ;;
 esac

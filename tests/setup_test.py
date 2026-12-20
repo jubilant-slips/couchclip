@@ -31,6 +31,7 @@ started = []
 asked = 0  # the lights connect a moment after the recorder starts
 refuse = False  # the TV refuses the capture
 capturing = False  # PicCap, while it runs
+sound, found = "aac", 1  # the sound device is found a moment after the start
 
 
 def script(path, text):
@@ -86,7 +87,8 @@ def luna(uri, params, until):
     if not refuse:
         open(setup.RING + "/seg000001.ts", "w").close()
     return json.dumps({"elevated": True, "videoBackend": None if refuse else "libvtcapture_backend.so",
-                       "uiBackend": "libhalgal_backend.so", "connected": asked > 2}) + "\r\n"
+                       "uiBackend": "libhalgal_backend.so", "connected": asked > 2,
+                       "replay": {"sound": sound, "soundDevice": "plughw:0,13" if asked > found else None}}) + "\r\n"
 
 
 def attempt(*args):
@@ -167,6 +169,7 @@ try:
     for _ in range(2):
         out, why = attempt(True)
         assert why is None and "lights: connected to 127.0.0.1" in out, (out, why)
+        assert "sound: from plughw:0,13" in out, out
         assert not os.path.exists(setup.INSTALL_ERROR)
         assert config() == dict(piccap_config, replay=True, autostart=True)
         assert setup.running(OURS) and not setup.running(setup.PICCAP) and not os.path.lexists(setup.PICCAP_BOOT)
@@ -178,7 +181,11 @@ try:
     changed = dict(config(), address="10.0.0.9")
     with open(setup.CONFIG, "w") as f:
         json.dump(changed, f)
-    assert attempt()[1] is None and config()["address"] == "10.0.0.9"
+    found = 10 ** 6  # no sound device: it installs, and says so
+    out, why = attempt()
+    assert why is None and config()["address"] == "10.0.0.9" and "clips are silent" in out, (out, why)
+    sound = None
+    assert "sound: off" in attempt()[0]
 
     # Removing turns PicCap back on, and keeps clips and settings.
     with contextlib.redirect_stdout(io.StringIO()):

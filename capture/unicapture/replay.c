@@ -699,6 +699,11 @@ void replay_get_status(replay_state_t* this, replay_status_t* status)
     status->last_exit = __atomic_load_n(&this->encoder_exit, __ATOMIC_RELAXED);
     status->sound = this->audio == NULL ? NULL : this->cfg.audio_aac ? "aac" : "ac3";
     status->sound_lost = this->audio != NULL && replay_audio_lost(this->audio);
+    status->sound_heard = this->audio != NULL && replay_audio_heard(this->audio);
+    status->sound_device[0] = '\0';
+    if (this->audio != NULL) {
+        replay_audio_device(this->audio, status->sound_device, sizeof(status->sound_device));
+    }
 }
 
 void replay_stop(replay_state_t* this)

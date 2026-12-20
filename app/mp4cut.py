@@ -139,6 +139,25 @@ class Track:
         return out
 
 
+def silent(path):
+    """Whether the sound of a clip is only silence, which takes AAC a few bytes per packet.
+
+    AC-3 packets all have the same size, so there it cannot tell, and says no."""
+    with open(path, "rb") as f:
+        size, kind = struct.unpack(">I4s", f.read(8))
+        while kind != b"moov":
+            if size < 8:
+                raise ValueError("unexpected box")
+            f.seek(size - 8, os.SEEK_CUR)
+            size, kind = struct.unpack(">I4s", f.read(8))
+        moov = f.read(size - 8)
+    for kind, body in children(moov):
+        if kind == b"trak" and b"mp4a" in child(body, b"mdia", b"minf", b"stbl", b"stsd"):
+            sizes = Track(body).sizes
+            return sum(s > 64 for s in sizes) * 100 <= len(sizes)
+    return False
+
+
 @lru_cache(maxsize=8)
 def cut(path, seconds):
     """(header, offset): the clip is header, then the file from offset on."""

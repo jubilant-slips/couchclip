@@ -5,6 +5,8 @@
 //
 // With REAL_ENCODER set it keeps the TV's own encoder, to run on the TV.
 //
+// DEVICE is the sound device, "auto" to find it. With WANT_DEVICE, that one has to be in use.
+//
 // usage: replay_av_test DIR RECORD_SECONDS CLIP_SECONDS aac|ac3|silent [KILL_ENCODER_AT]
 #include "replay.h"
 #include "utils.h"
@@ -26,7 +28,7 @@ int main(int argc, char** argv)
     replay_config_t cfg = {
         .width = w, .height = h, .fps = 30, .bitrate = 1000000, .seconds = 60,
         .segment_seconds = 2, .dir = dir, .encoder_opts = "", .pipeline = "",
-        .audio_device = strcmp(argv[4], "silent") != 0 ? "hw:0,10" : NULL,
+        .audio_device = strcmp(argv[4], "silent") != 0 ? (getenv("DEVICE") ? getenv("DEVICE") : "hw:0,10") : NULL,
         .audio_aac = strcmp(argv[4], "aac") == 0,
     };
     char built[2048], pipeline[2048];
@@ -73,6 +75,14 @@ int main(int argc, char** argv)
     char cmd[512];
     snprintf(cmd, sizeof(cmd), "COUCHCLIP_DIR=%s tools/couchclip-save.sh %s > %s/clip.txt", dir, argv[3], dir);
     const int saved = system(cmd);
+    replay_status_t status;
+    replay_get_status(r, &status);
+    printf("device \"%s\", heard %d, lost %d\n", status.sound_device, status.sound_heard, status.sound_lost);
+    if (getenv("WANT_DEVICE")) {
+        assert(strcmp(status.sound_device, getenv("WANT_DEVICE")) == 0);
+        assert(status.sound_heard == (status.sound_device[0] != '\0'));
+        assert(status.sound_lost == !status.sound_heard);
+    }
     replay_stop(r);
     free(buf);
     return saved == 0 ? 0 : 1;
