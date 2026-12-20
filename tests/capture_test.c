@@ -1,6 +1,8 @@
-// The capture loop with made-up frames: with lights to feed, and only recording.
+// The capture loop with made-up frames: with lights to feed, only recording, and while
+// the video capture restarts.
 #include "replay.h"
 #include "unicapture.h"
+#include "utils.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,6 +100,122 @@ static int run(const char* name, bool lights, bool with_ui, bool with_video)
     return !pass;
 }
 
+// A video capture that has to be restarted. Its pictures are gone once it is stopped, and the
+// first attempt to start it again fails. wait() runs on its own thread, hence the atomics.
+static uint8_t* shared; // the picture, while capture runs
+static int starts, stops, waiting, frame_us, fail_after;
+static int waits, bad_waits; // only for the thread that waits
+
+static int start_video(void* s)
+{
+    (void)s;
+    if (__atomic_add_fetch(&starts, 1, __ATOMIC_SEQ_CST) == 2) {
+        return -1;
+    }
+    uint8_t* picture = malloc(sizeof(video));
+    memset(picture, 90, sizeof(video));
+    __atomic_store_n(&shared, picture, __ATOMIC_SEQ_CST);
+    return 0;
+}
+static int stop_video(void* s)
+{
+    (void)s;
+    // Not while it is waited for, and not twice.
+    uint8_t* picture = __atomic_exchange_n(&shared, NULL, __ATOMIC_SEQ_CST);
+    bad += picture == NULL || __atomic_load_n(&waiting, __ATOMIC_SEQ_CST);
+    free(picture);
+    __atomic_add_fetch(&stops, 1, __ATOMIC_SEQ_CST);
+    return 0;
+}
+static int wait_video(void* s)
+{
+    (void)s;
+    __atomic_store_n(&waiting, 1, __ATOMIC_SEQ_CST);
+    usleep(frame_us);
+    bad_waits += __atomic_load_n(&shared, __ATOMIC_SEQ_CST) == NULL;
+    __atomic_store_n(&waiting, 0, __ATOMIC_SEQ_CST);
+    return ++waits == fail_after ? -99 : 0;
+}
+static int grab_shared(void* s, frame_info_t* f)
+{
+    grab_video(s, f);
+    f->planes[0].buffer = __atomic_load_n(&shared, __ATOMIC_SEQ_CST);
+    f->planes[1].buffer = f->planes[0].buffer + W * H;
+    return 0;
+}
+
+static bool ui_on;
+static int lit_again; // pictures sent after the restart
+static uint64_t dark_from, dark_for; // us from the stop to the first picture without video
+
+static int light_restart(const uint8_t* picture)
+{
+    lit++;
+    const bool stopped = __atomic_load_n(&shared, __ATOMIC_SEQ_CST) == NULL;
+    if (stopped && !ui_on) {
+        bad++; // there is nothing new to send
+    } else if (stopped && dark_from != 0 && dark_for == 0) {
+        dark_for = getticks_us() - dark_from;
+    } else if (!stopped) {
+        dark_from = getticks_us();
+        lit_again += __atomic_load_n(&stops, __ATOMIC_SEQ_CST) > 0;
+    }
+    // AddressSanitizer stops here when the picture belongs to a stopped capture.
+    return *(const volatile uint8_t*)picture;
+}
+static int light_restart_nv12(void* d, int w, int h, uint8_t* y, uint8_t* uv, int sy, int suv)
+{
+    (void)d, (void)w, (void)h, (void)uv, (void)sy, (void)suv;
+    return light_restart(y);
+}
+static int light_restart_rgb(void* d, int w, int h, uint8_t* rgb)
+{
+    (void)d, (void)w, (void)h;
+    return light_restart(rgb);
+}
+
+// `rate`: restarted because 15 pictures a second arrive of a 30 fps video, after 2 seconds.
+// Otherwise because the backend asks for it.
+static int run_restart(const char* name, bool rate, bool with_ui, bool recording, pixel_format_t format)
+{
+    static int recorder;
+    capture_backend_t vb = { .name = rate ? "libvtcapture" : "fake", .start = start_video, .terminate = stop_video,
+        .wait = wait_video, .acquire_frame = grab_shared, .release_frame = release };
+    capture_backend_t ub = { .name = "fake", .start = ok, .terminate = ok, .acquire_frame = grab_ui, .release_frame = release };
+    unicapture_state_t s;
+    unicapture_init(&s);
+    s.fps = 30;
+    s.source_fps = rate ? 30 : 0;
+    s.target_format = format;
+    s.video_capture = &vb;
+    s.ui_capture = with_ui ? &ub : NULL;
+    s.callback = light_restart_rgb;
+    s.callback_nv12 = light_restart_nv12;
+    if (recording) {
+        s.replay = (replay_state_t*)&recorder;
+        s.ui_interval = 3;
+        s.out_width = OUT_W;
+        s.out_height = OUT_H;
+    }
+    ui_on = with_ui;
+    frame_us = rate ? 1000000 / 15 : 1000000 / 60;
+    fail_after = rate ? 0 : 30;
+    offered_video = offered_ui = bad = lit = held = starts = stops = waits = bad_waits = lit_again = 0;
+    dark_from = dark_for = 0;
+    unicapture_start(&s);
+    usleep(rate ? 4200000 : 3000000);
+    unicapture_stop(&s);
+    bad += bad_waits;
+    // Started, failed, started again; stopped for the restart and at the end.
+    bool pass = bad == 0 && held == 0 && starts == 3 && stops == 2 && lit_again > 5 && shared == NULL;
+    if (with_ui && rate) {
+        pass = pass && dark_for > 400000; // the last picture stays for a moment
+    }
+    printf("%s %s: %d pictures to the lights, %d of them after the restart, %d wrong\n", pass ? "ok  " : "FAIL",
+        name, lit, lit_again, bad);
+    return !pass;
+}
+
 int main(void)
 {
     memset(ui, 7, sizeof(ui));
@@ -106,5 +224,10 @@ int main(void)
     failed += run("only recording", false, true, true);
     failed += run("only recording, video alone", false, false, true);
     failed += run("only recording, UI alone", false, true, false);
+    failed += run_restart("restart, NV12", false, false, false, PIXFMT_YUV420_SEMI_PLANAR);
+    failed += run_restart("restart, RGB", false, false, false, PIXFMT_RGB);
+    failed += run_restart("restart for the frame rate", true, false, false, PIXFMT_YUV420_SEMI_PLANAR);
+    failed += run_restart("restart for the frame rate, with UI", true, true, false, PIXFMT_RGB);
+    failed += run_restart("restart while recording", false, false, true, PIXFMT_YUV420_SEMI_PLANAR);
     return failed != 0;
 }

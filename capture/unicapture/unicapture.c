@@ -162,8 +162,10 @@ void* unicapture_vsync_handler(void* data)
 
     INFO("vsync thread starting...");
 
+    pthread_mutex_lock(&this->vsync_lock);
     while (this->vsync_thread_running) {
-        if (this->vsync && this->video_capture_running && this->video_capture->wait) {
+        if (this->vsync && this->video_capture_running && !this->video_capture_restart && this->video_capture->wait) {
+            pthread_mutex_unlock(&this->vsync_lock);
             const int ret = this->video_capture->wait(this->video_capture->state);
             bool restart = false;
             // Only vtcapture is known to keep a divider (see rate_check.h).
@@ -175,23 +177,23 @@ void* unicapture_vsync_handler(void* data)
                     INFO("Video capture does not keep up with a %.2f fps source, restarting it", source_fps);
                 }
             }
-            if (ret == -99 || restart) { // stop video capture (will be started again in unicapture_run())
-                INFO("Stopping video capture.");
-                pthread_mutex_lock(&this->video_lock);
-                this->video_capture->terminate(this->video_capture->state);
-                this->video_capture_running = false;
+            if (ret == -99 || restart) { // unicapture_run() stops video capture and starts it again
+                INFO("Video capture restart requested.");
+                pthread_mutex_lock(&this->vsync_lock);
+                this->video_capture_restart = true;
                 if (restart) {
                     this->video_restarted = getticks_us();
                 }
-                pthread_mutex_unlock(&this->video_lock);
+                pthread_mutex_unlock(&this->vsync_lock);
             }
         } else {
+            pthread_mutex_unlock(&this->vsync_lock);
             usleep(1000000 / (this->fps == 0 ? 30 : this->fps));
         }
         pthread_mutex_lock(&this->vsync_lock);
         pthread_cond_signal(&this->vsync_cond);
-        pthread_mutex_unlock(&this->vsync_lock);
     }
+    pthread_mutex_unlock(&this->vsync_lock);
 
     INFO("vsync thread finished");
 
@@ -219,11 +221,9 @@ void* unicapture_run(void* data)
     converter_init(&final_converter);
 
     pthread_mutex_init(&this->vsync_lock, NULL);
-    pthread_mutex_init(&this->video_lock, NULL);
     pthread_cond_init(&this->vsync_cond, NULL);
 
     frame_info_t blended_frame = { PIXFMT_INVALID };
-    frame_info_t final_frame = { PIXFMT_INVALID };
     size_t blended_frame_capacities[MAX_PLANES] = { 0 };
     uint8_t* blend_alpha_y = NULL;
     size_t blend_alpha_y_capacity = 0;
@@ -259,7 +259,9 @@ void* unicapture_run(void* data)
             DBG("Attempting video capture init...");
             if (video_capture->start(video_capture->state) == 0) {
                 INFO("Video capture started");
+                pthread_mutex_lock(&this->vsync_lock);
                 this->video_capture_running = true;
+                pthread_mutex_unlock(&this->vsync_lock);
             }
         }
 
@@ -267,14 +269,29 @@ void* unicapture_run(void* data)
         uint64_t frame_start = getticks_us();
 
         pthread_mutex_lock(&this->vsync_lock);
-        pthread_cond_wait(&this->vsync_cond, &this->vsync_lock);
-        pthread_mutex_unlock(&this->vsync_lock);
+        if (!this->video_capture_restart) {
+            pthread_cond_wait(&this->vsync_cond, &this->vsync_lock);
+        }
         uint64_t frame_wait = getticks_us();
+        const uint64_t video_restarted = this->video_restarted;
+
+        if (this->video_capture_restart) {
+            // The vsync thread leaves video capture alone until both are cleared.
+            pthread_mutex_unlock(&this->vsync_lock);
+            INFO("Stopping video capture.");
+            video_capture->terminate(video_capture->state);
+            pthread_mutex_lock(&this->vsync_lock);
+            this->video_capture_running = false;
+            this->video_capture_restart = false;
+        }
+        pthread_mutex_unlock(&this->vsync_lock);
 
         frame_info_t ui_frame = { PIXFMT_INVALID };
         frame_info_t ui_frame_converted = { PIXFMT_INVALID };
         frame_info_t video_frame = { PIXFMT_INVALID };
         frame_info_t video_frame_converted = { PIXFMT_INVALID };
+        // May point into a captured frame, so it must not outlive this round.
+        frame_info_t final_frame = { PIXFMT_INVALID };
 
         // With the replay buffer on, frames are large and reading them out of
         // graphics memory is slow. So each layer is copied out exactly once. The
@@ -301,7 +318,6 @@ void* unicapture_run(void* data)
         }
         const uint64_t ui_grabbed = getticks_us();
 
-        pthread_mutex_lock(&this->video_lock);
         if (this->video_capture_running) {
             if ((ret = video_capture->acquire_frame(video_capture->state, &video_frame)) != 0) {
                 DBG("video_capture acquire_frame failed: %d", ret);
@@ -311,8 +327,8 @@ void* unicapture_run(void* data)
         const uint64_t video_grabbed = getticks_us();
         // While capture restarts, the last picture stays: without the video the
         // lights would go dark for a moment.
-        const bool hold = video_frame.pixel_format == PIXFMT_INVALID && this->video_restarted != 0
-            && video_grabbed - this->video_restarted < 500000;
+        const bool hold = video_frame.pixel_format == PIXFMT_INVALID && video_restarted != 0
+            && video_grabbed - video_restarted < 500000;
 
         // The raw frames are kept for release_frame().
         frame_info_t ui_raw = ui_frame;
@@ -518,7 +534,10 @@ void* unicapture_run(void* data)
 
         uint64_t frame_processed = getticks_us();
 
-        if (this->dump_frames && got_frame && framecounter % 30 == 0) {
+        // Not got_frame: that is also set when a picture was only recorded.
+        const bool have_picture = final_frame.pixel_format != PIXFMT_INVALID;
+
+        if (this->dump_frames && have_picture && framecounter % 30 == 0) {
             char filename[256];
             snprintf(filename, sizeof(filename), "/tmp/hyperion-webos-dump.%03d.data", (int)(framecounter / 30) % 10);
             FILE* fd = fopen(filename, "wb");
@@ -534,11 +553,11 @@ void* unicapture_run(void* data)
             INFO("Buffer dumped to: %s", filename);
         }
 
-        if (!hold && this->callback != NULL && (target_format == PIXFMT_RGB || target_format == PIXFMT_ARGB)) {
+        if (have_picture && !hold && this->callback != NULL && (target_format == PIXFMT_RGB || target_format == PIXFMT_ARGB)) {
             this->callback(this->callback_data, final_frame.width, final_frame.height, final_frame.planes[0].buffer);
         }
 
-        if (!hold && this->callback_nv12 != NULL && target_format == PIXFMT_YUV420_SEMI_PLANAR) {
+        if (have_picture && !hold && this->callback_nv12 != NULL && target_format == PIXFMT_YUV420_SEMI_PLANAR) {
             this->callback_nv12(this->callback_data, final_frame.width, final_frame.height, final_frame.planes[0].buffer,
                 final_frame.planes[1].buffer, final_frame.planes[0].stride, final_frame.planes[1].stride);
         }
@@ -552,7 +571,6 @@ void* unicapture_run(void* data)
         if (video_raw.pixel_format != PIXFMT_INVALID) {
             video_capture->release_frame(video_capture->state, &video_raw);
         }
-        pthread_mutex_unlock(&this->video_lock);
 
         uint64_t frame_released = getticks_us();
 
@@ -579,7 +597,9 @@ void* unicapture_run(void* data)
 
     if (this->vsync_thread_running) {
         DBG("Waiting for vsync thread to finish...");
+        pthread_mutex_lock(&this->vsync_lock);
         this->vsync_thread_running = false;
+        pthread_mutex_unlock(&this->vsync_lock);
         pthread_join(this->vsync_thread, NULL);
     }
 
@@ -594,6 +614,7 @@ void* unicapture_run(void* data)
         video_capture->terminate(video_capture->state);
         this->video_capture_running = false;
     }
+    this->video_capture_restart = false;
 
     for (int i = 0; i < MAX_PLANES; i++) {
         if (blended_frame.planes[i].buffer != NULL) {

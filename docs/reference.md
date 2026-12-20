@@ -224,7 +224,7 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 | `tests/ts2mp4_test.py` | Test of the MP4 converter: the same clip from parts as from one file, and its memory |
 | `tests/blend_test.c` | Host test that the NEON blending gives what libyuv gives. Only an ARM computer tests the NEON code |
 | `tests/log_test.c` | Host test of the recorder's own log |
-| `tests/capture_test.c` | Host test of the capture loop, with and without lights |
+| `tests/capture_test.c` | Host test of the capture loop, with and without lights, and of restarting the video capture. `tests/run.sh tsan` runs it under ThreadSanitizer |
 | `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |
 | `docs/findings.md` | What was measured on the TV, and how its hardware behaves |
 | `tests/run.sh` | All host tests, including sound and picture sync (needs Docker) |
