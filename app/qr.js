@@ -1,6 +1,6 @@
 /*
  * QR codes, from Glasshouse (server/assets/qr.js), changed below this comment from
- * version 4 in byte mode to version 2 in alphanumeric mode, and to a softer white:
+ * version 4 in byte mode to version 2 in alphanumeric mode, and to a light grey:
  * https://github.com/rorygallagher2024/glasshouse
  *
  * MIT License
@@ -314,8 +314,9 @@ function qrMatrix(text) {
 }
 
 /*
- * Draws a code into an <svg>: an off-white tile, easier on the eyes in a dark
- * room, with a two-module quiet zone and the dark modules as one path. Returns false when the text will not fit.
+ * Draws a code into an <svg>: a light grey tile, which draws less attention
+ * in a dark room than white, with a two-module quiet zone and the dark modules as
+ * one path. Returns false when the text will not fit.
  */
 function qrDraw(svg, text) {
   var m = qrMatrix(text);
@@ -328,7 +329,7 @@ function qrDraw(svg, text) {
   }
   var s = QR_SIZE + 4;
   svg.setAttribute('viewBox', '-2 -2 ' + s + ' ' + s);
-  svg.innerHTML = '<rect x="-2" y="-2" width="' + s + '" height="' + s + '" fill="#dedbd3"/>' +
+  svg.innerHTML = '<rect x="-2" y="-2" width="' + s + '" height="' + s + '" fill="#bfbcb4"/>' +
                   '<path d="' + d + '" fill="#000"/>';
   return true;
 }
