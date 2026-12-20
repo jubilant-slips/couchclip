@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 T = tempfile.mkdtemp()
 RING, CLIPS = T + "/ring", T + "/clips"
@@ -278,9 +279,15 @@ try:
     text = subprocess.check_output(["openssl", "x509", "-noout", "-text"], input=authority.decode(), text=True)
     assert "Name Constraints: critical" in text and "IP:%s/255.255.255.255" % lan in text, text
 
-    # Two presses in a row are two clips.
+    # Two presses in a row are two clips. Within two seconds they are one.
+    time.sleep(2.1)
     touch()
-    one, two = api("press")["token"], api("press")["token"]
+    with ThreadPoolExecutor(3) as pool:
+        one, *again = [p["token"] for p in pool.map(api, ["press"] * 3)]
+    assert again == [one, one], (one, again)
+    time.sleep(2.1)
+    touch()
+    two = api("press")["token"]
     while library()["saving"]:
         time.sleep(0.1)
     assert {one, two, token} == {c["token"] for c in library()["clips"]} and len(clips()) == 3
