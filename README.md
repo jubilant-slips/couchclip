@@ -3,9 +3,9 @@
 <p align="center"><b>Did you see that?! Press a button, and send the last minute of your TV to family and friends.</b><br>
 A console-style share button for rooted LG TVs.</p>
 
-<p align="center"><img src="docs/media/demo.webp" width="900" alt="A goal on TV. A button on the remote brings up a small QR code. A phone scans it, picks 15 seconds and shares the clip to a family chat."></p>
+<p align="center"><img src="docs/media/demo.webp" width="900" alt="A cartoon squirrel is caught on TV. A button on the remote brings up a small QR code. An iPhone opens the clip, plays it, and saves it to Photos from the share sheet."></p>
 
-<p align="center"><sub>The card on the TV and the phone page are the real ones. The match, the TV and the chat are drawn for this demo.</sub></p>
+<p align="center"><sub>The card and the phone page are the real ones, on a simulated iPhone. The TV is drawn around them. Film: <a href="https://peach.blender.org/about/">Big Buck Bunny</a>, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</sub></p>
 
 - **It is always ready.** Your TV remembers the last minute of whatever is on. You press *after* the good bit.
 - **Nothing to install on your phone.** Scan the code, pick 15 seconds, 30 seconds or a minute, and tap Share.
