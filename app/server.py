@@ -7,7 +7,8 @@ which is cut as it is sent (mp4cut.py), and can see and delete the other clips.
 
 Only the TV itself can save (/api/). From the network everything needs a link that
 holds a random token: /C/TOKEN for one clip, and /r/KEY for all of them, which a
-phone is given once it has opened a clip that exists.
+phone is given once it has opened a clip that exists. With that key a phone can also
+watch what is on now: the recorder's segments, as an HTTP Live Stream (live.html).
 
 Phones only let a page open their share sheet over HTTPS, so the same pages are
 also served on the next port, with a certificate the TV makes for itself.
@@ -45,6 +46,7 @@ LENGTH = 60  # s saved on each press
 CUTS = ("15", "30", "60")
 # Capitals and digits only: the QR code stays small (see qr.js).
 LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+SEGMENT = re.compile(r"seg(\d+)\.ts$")
 STALE = 10  # s without a new segment: nothing is being recorded
 MIN_FREE = 200 << 20
 MAX_CLIPS = int(os.environ.get("COUCHCLIP_MAX_MB", "0")) << 20  # 0: depends on the TV, see limit()
@@ -100,6 +102,50 @@ def recording():
     except (OSError, ValueError):
         return False
     return time.time() - newest < STALE
+
+
+def first_picture(path):
+    """When the first picture of a segment is shown, in seconds of the recorder's clock."""
+    with open(path, "rb") as f:
+        data = f.read(188 * 400)
+    for i in range(0, len(data) - 187, 188):
+        p = data[i:i + 188]
+        if p[0] != 0x47 or not p[1] & 0x40 or not p[3] & 0x10:
+            continue
+        p = p[5 + p[4] if p[3] & 0x20 else 4:]
+        if len(p) >= 14 and p[:3] == b"\0\0\1" and p[3] & 0xF0 == 0xE0 and p[7] & 0x80:
+            return ((p[9] >> 1 & 7) << 30 | p[10] << 22 | p[11] >> 1 << 15 | p[12] << 7 | p[13] >> 1) / 90000
+    return None
+
+
+def playlist():
+    """The recorder's segments as a live stream, or None when nothing is being recorded."""
+    if not recording():
+        return None
+    found = []
+    # The oldest ones are about to be deleted, so a phone might come too late for them.
+    for name in sorted(n for n in os.listdir(RING) if SEGMENT.match(n))[2:]:
+        try:
+            at = first_picture(os.path.join(RING, name))
+        except OSError:  # deleted just now
+            at = None
+        found.append((name, at))
+    if found and found[-1][1] is None:
+        found.pop()  # only just begun: nothing is written yet
+    # A segment ends where the next one starts. So the newest, still being written, is left out.
+    parts = []
+    for (name, at), (_, end) in zip(found, found[1:]):
+        if at is None or end is None or not 0 < end - at < 20:
+            parts = []  # only what plays on without a gap
+        else:
+            parts.append((name, end - at))
+    if not parts:
+        return None
+    lines = ["#EXTM3U", "#EXT-X-VERSION:3", "#EXT-X-TARGETDURATION:%d" % max(3, *(round(t) for _, t in parts)),
+             "#EXT-X-MEDIA-SEQUENCE:%d" % int(SEGMENT.match(parts[0][0]).group(1))]
+    for name, t in parts:
+        lines += ["#EXTINF:%.3f," % t, name]
+    return "\n".join(lines) + "\n"
 
 
 def lan_address():
@@ -364,6 +410,27 @@ def library():
             "used": used, "limit": limit(used), "saving": bool(saving), "secure": secure["url"]}
 
 
+def turn_off():
+    """Standby, as with the remote. Says whether it worked.
+
+    Some TVs answer that it failed and go off all the same, so what counts is the state."""
+    if not shutil.which("luna-send"):
+        return False
+    power = "luna://com.webos.service.tvpower/power/"
+    answered = lambda s: s.rstrip().endswith("}")
+    with exporting:  # not in the middle of saving a clip
+        for reason in ("remoteKey", "localKey"):
+            out = luna(power + "powerOff", {"reason": reason}, answered)
+            if re.search(r'"returnValue":\s*true', out) or "is busy" in out:
+                return True
+            time.sleep(1.5)
+            state = re.search(r'"state":\s*"([^"]+)"', luna(power + "getPowerState", {}, answered))
+            if state and state.group(1) != "Active":
+                return True
+            print("turn off: %s" % out.strip()[-300:], flush=True)
+    return False
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -429,6 +496,8 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, KeyError, TypeError):
                 return self.reply(400, {"error": "request"})
             return self.reply(200, library())
+        if self.path == "/r/%s/off" % key:
+            return self.reply(200, {}) if turn_off() else self.reply(500, {"error": "failed"})
         if not self.from_tv_app():
             return self.reply(403, {"error": "forbidden"})
         cors = [("Access-Control-Allow-Origin", self.headers.get("Origin", "null"))]
@@ -454,8 +523,8 @@ class Handler(BaseHTTPRequestHandler):
             print("%s: %s" % (self.path, e), flush=True)
             self.reply(500, {"error": "failed"}, headers=cors)
 
-    def page(self, status):
-        with open(os.path.join(HERE, "phone.html"), "rb") as f:
+    def page(self, status, name="phone.html"):
+        with open(os.path.join(HERE, name), "rb") as f:
             self.reply(status, f.read(), "text/html; charset=utf-8")
 
     def do_GET(self):
@@ -470,6 +539,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.page(200)
         if path == "/r/%s/clips" % key:
             return self.reply(200, library())
+        if path.startswith("/r/%s/" % key):
+            return self.live(path.rpartition("/")[2])
         m = re.match(r"/[cC]/([\w-]{12,14})(/status|/video\.mp4|/download)?$", path)
         if not m or (m.group(1) not in index and m.group(1) not in saving):
             return self.page(404)
@@ -487,6 +558,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_clip(token, entry, int(seconds), what == "/download")
 
     do_HEAD = do_GET
+
+    def live(self, name):
+        if name == "live":
+            return self.page(200, "live.html")
+        if name == "live.m3u8":
+            stream = playlist()
+            if stream:
+                return self.reply(200, stream.encode(), "application/vnd.apple.mpegurl")
+        elif SEGMENT.match(name):
+            try:
+                with open(os.path.join(RING, name), "rb") as f:
+                    return self.reply(200, f.read(), "video/mp2t")
+            except OSError:  # deleted: the phone was too far behind
+                pass
+        self.reply(404, {"error": "nothing"})
 
     def send_clip(self, token, entry, seconds, download):
         path = os.path.join(CLIPS, entry["file"])

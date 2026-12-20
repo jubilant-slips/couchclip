@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<link rel="icon" href="/icon.png">
+<title>CouchClip live</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f4ef;--ink:#1b1d20;--soft:#6a675f;--raise:#eae7df;--red:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#15171a;--ink:#f4f1ea;--soft:#a5a29a;--raise:#24272b;--red:#ff8a80}}
+*{margin:0;box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:17px/1.45 -apple-system,system-ui,sans-serif;
+  max-width:760px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px 40px}
+h1{font-size:22px;font-weight:650}
+p{color:var(--soft);font-size:15px}
+video{display:block;width:100%;aspect-ratio:16/9;margin:16px 0 12px;border-radius:12px;background:#000}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+header div{min-width:0}
+a{flex:none;display:flex;align-items:center;min-height:44px;padding:0 16px;border-radius:22px;background:var(--raise);color:var(--ink);font-weight:600;font-size:15px;text-decoration:none}
+button{display:block;width:100%;padding:14px 8px;margin-top:8px;border:0;border-radius:12px;background:var(--raise);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
+#off{width:auto;min-height:44px;margin:12px auto 0;padding:0 20px;border-radius:22px;font-size:15px}
+#sure p{text-align:center;margin-top:16px}
+#sure div{display:flex;gap:8px}
+.red{color:var(--red)}
+button:disabled{opacity:.6}
+:focus-visible{outline:3px solid #b26a00;outline-offset:2px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>On your TV now</h1>
+    <p id="about" role="status"></p>
+  </div>
+  <a id="clips">Clips</a>
+</header>
+<video id="video" controls playsinline></video>
+<button id="now" hidden>Catch up with the TV</button>
+<button id="off">Turn off TV</button>
+<div id="sure" hidden>
+  <p>Turn off the TV for everyone watching?</p>
+  <div><button id="no">Cancel</button><button id="yes" class="red">Turn off</button></div>
+</div>
+<script>
+const video = document.getElementById('video'), about = document.getElementById('about'), now = document.getElementById('now');
+const CAN = !!video.canPlayType('application/vnd.apple.mpegurl');
+const USUAL = '10 to 15 seconds behind the TV';
+const off = document.getElementById('off'), sure = document.getElementById('sure'), yes = document.getElementById('yes');
+let at = -1, stuck = 0, playing = false, timer = null;
+document.getElementById('clips').href = location.pathname.replace(/\/live$/, '');
+
+function say(text) { if (about.textContent !== text) about.textContent = text; }
+function start() {
+  at = -1;
+  stuck = 0;
+  video.src = 'live.m3u8';
+  // The phone may want a tap first. Its own play button is there for that.
+  video.play().catch(() => {});
+}
+// How far the picture is behind the newest there is.
+function behind() { return video.seekable.length ? video.seekable.end(video.seekable.length - 1) - video.currentTime : 0; }
+
+// A stream that stopped (no Wi-Fi for a moment, the recorder started again, paused for
+// over a minute) does not always go on by itself. So look, and start it again.
+async function look() {
+  const moving = video.currentTime !== at;
+  at = video.currentTime;
+  stuck = moving || (video.paused && !video.error) ? 0 : stuck + 1;
+  now.hidden = !(playing && behind() > 20);
+  if (moving || !stuck) return say(USUAL);
+  if (stuck < 4 && !video.error) return;
+  try {
+    const r = await fetch('live.m3u8', { cache: 'no-store' });
+    if (!r.ok) return say('Nothing to show. Is the TV on? If it was just turned on, wait a moment.');
+    start();
+  } catch (e) {
+    say('Cannot reach the TV. Check that you are on the same Wi-Fi.');
+  }
+}
+function ask(open) {
+  off.hidden = open;
+  sure.hidden = !open;
+}
+off.onclick = () => ask(true);
+document.getElementById('no').onclick = () => ask(false);
+yes.onclick = async () => {
+  yes.disabled = true;
+  let text = 'The TV is off';
+  try {
+    const r = await fetch(location.pathname.replace(/live$/, 'off'), { method: 'POST' });
+    if (!r.ok) text = '';
+  } catch (e) {
+    text = 'The TV stopped answering, so it is probably off';
+  }
+  yes.disabled = false;
+  ask(false);
+  clearInterval(timer);
+  if (!text) {
+    say('The TV did not turn off. Try again, or use the remote.');
+    timer = setTimeout(watch, 6000);  // time to read it
+    return;
+  }
+  // The phone still has some seconds to play.
+  video.pause();
+  video.removeAttribute('src');
+  video.load();
+  video.hidden = off.hidden = true;
+  say(text);
+  now.textContent = 'Watch again';
+  now.onclick = () => location.reload();
+  now.hidden = false;
+};
+function watch() {
+  if (CAN) timer = setInterval(look, 3000);
+}
+video.onplaying = () => { playing = true; };
+now.onclick = start;
+if (CAN) {
+  say(USUAL);
+  start();
+  watch();
+} else {
+  video.hidden = true;
+  say('This browser cannot play live video. Open this page in Safari or Chrome on your phone.');
+}
+</script>
+</body>
+</html>

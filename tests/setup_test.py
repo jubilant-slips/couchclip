@@ -158,7 +158,7 @@ try:
     service = "usr/palm/services/%s/" % setup.SERVICE
     for name, mode in (("hyperion-webos", 0o755), ("run.sh", 0o755), ("services.json", 0o644)):
         assert files[service + name][0] == mode, name
-    for name in ("server.py", "setup.py", "mp4cut.py", "phone.html", "couchclip-save.sh", "ts2mp4.py",
+    for name in ("server.py", "setup.py", "mp4cut.py", "phone.html", "live.html", "couchclip-save.sh", "ts2mp4.py",
                  "assets/icon130.png", "licenses/flatcc.txt", "licenses/hyperion-webos.txt"):
         assert service + name in files, name
     info = json.loads(files["usr/palm/applications/%s/appinfo.json" % setup.ID][1])

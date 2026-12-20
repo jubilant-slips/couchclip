@@ -32,7 +32,7 @@ some LG TVs have. This is a beta, and **only one model has been tried so far**:
 The encoder belongs to TVs with a Realtek chip, so expect a no on others. The check tells you without changing
 anything on the TV.
 
-Not tried yet: protected video, standby, and days of use.
+Not tried yet: protected video, and days of use.
 
 ## Get started
 
@@ -90,13 +90,17 @@ Point a button of your remote at the **CouchClip** app, for example with
 **Press the button** when something good happened. A small card with a QR code comes up in the corner, and the last
 minute is saved. The card is never in the clip.
 
-<img src="docs/media/phone.png" width="260" align="right" alt="The phone page: the clip, a choice of 15 seconds, 30 seconds or 1 minute, Share, Download, and a list of recent clips with a bin next to each.">
+<img src="docs/media/phone.png" width="260" align="right" alt="The phone page: the clip, a choice of 15 seconds, 30 seconds or 1 minute, Share, Download, a small Watch live button, and a list of recent clips with a bin next to each.">
 
 **Phone at hand?** Scan the code. Pick a length, then Share or Download.
 
 **No phone?** Press OK, or just leave it. The clip is saved, and waits for you in the list on your phone.
 
-**Keep the page.** Add it to your phone's home screen, and you can open your clips without a code.
+**Leaving the room?** Tap Watch live on the phone page to take what is on with you, anywhere on your Wi-Fi. The TV has to
+stay on, and the phone is 10 to 15 seconds behind it. Streaming apps that protect their video may show a black picture.
+Not coming back? Turn off TV is under the picture.
+
+**Keep the page.** Add it to your phone's home screen, and you can open your clips and Watch live without a code.
 
 **The first time you share**, your phone warns that the connection is not private. Phones only allow sharing over
 HTTPS, and your TV makes its own certificate for that. Continue past the warning. The page also tells you how to get
@@ -125,8 +129,8 @@ There is no time limit, and no warning before a clip goes, so **download the one
 ## Who can see them?
 
 Nothing is sent to us or anyone else, and only the TV itself can save a clip. Anyone on your home network who has
-opened one of your clips can see and delete all of them, so share the clip and not the link. Do not open the TV's
-ports 8095 or 8096 to the internet.
+opened one of your clips can see and delete all of them, watch what is on your TV, and turn the TV off, so share the clip and not the link. Do
+not open the TV's ports 8095 or 8096 to the internet.
 
 Please share with care: what is on your TV usually belongs to someone, and a short clip to a family chat is not the
 same as posting it in public.
