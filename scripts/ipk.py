@@ -18,6 +18,7 @@ import time
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "jubilant-slips/couchclip")
 TOP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+DESCRIPTION = "docs/description.html"
 APP = ["index.html", "qr.js", "assets/icon80.png", "assets/icon130.png"]
 SERVICE = ["app/server.py", "app/setup.py", "app/mp4cut.py", "app/phone.html", "app/run.sh",
            "tools/couchclip-save.sh", "tools/ts2mp4.py", "capture/services.json"]
@@ -105,7 +106,12 @@ def main(engine, version, out):
             json.dump(m, f, indent=2)
         with open(os.path.join(out, "repo.json"), "w") as f:
             json.dump({"packages": [{"id": m["id"], "title": m["title"], "iconUri": m["iconUri"],
-                                     "shortDescription": m["appDescription"], "manifest": m}]}, f, indent=2)
+                                     "shortDescription": m["appDescription"],
+                                     # Homebrew Channel cuts off the first line of a text without <p>, so the
+                                     # short one, which it shows without this, would not be seen.
+                                     "fullDescriptionUrl": "https://raw.githubusercontent.com/%s/%s/%s" % (
+                                         REPO, version, DESCRIPTION),
+                                     "manifest": m}]}, f, indent=2)
     print(name)
 
 

@@ -180,7 +180,11 @@ try:
         assert manifest["ipkHash"]["sha256"] == hashlib.sha256(f.read()).hexdigest()
     assert manifest["ipkUrl"].endswith("/releases/download/1.2.3/" + os.path.basename(IPK)) and manifest["rootRequired"]
     with open(T + "/repo.json") as f:
-        assert [p["manifest"] for p in json.load(f)["packages"]] == [manifest]
+        listed, = json.load(f)["packages"]
+    assert listed["manifest"] == manifest
+    assert listed["fullDescriptionUrl"].endswith("/1.2.3/" + packager.DESCRIPTION)
+    with open(packager.DESCRIPTION) as f:
+        assert f.read().startswith("<p>"), "Homebrew Channel cuts off the first line of other text"
     os.mkdir(T + "/untagged")
     with contextlib.redirect_stdout(io.StringIO()):
         packager.main(T + "/engine", "c1f6fb0", T + "/untagged")
