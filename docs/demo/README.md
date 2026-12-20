@@ -1,8 +1,9 @@
 # The pictures in the README
 
 `docs/media/demo.webp` shows the real card, phone page and clip server. The phone is a screen
-recording of Safari in the iPhone simulator. The TV is drawn, and shows Big Buck Bunny. A recording
-of a real TV is better, see below.
+recording of Safari in the iPhone simulator. The TV is drawn, and shows Big Buck Bunny. For Watch
+live, the clip server got the same film in real time, and the phone is as far behind the drawn TV
+as it was behind that. A recording of a real TV is better, see below.
 
 `make.mjs` makes `phone.png`, and an older `demo.webp` with a drawn match, phone and chat. It writes
 over both. It needs Google Chrome and Docker, and nothing else on ports 8095 and 8096:
@@ -30,6 +31,7 @@ the certificate warning once, so that Share takes one tap.
 | 3 | Same shot: the phone is held up to the code | 2 |
 | 4 | Screen recording of the phone: the page opens, the clip plays, pick 15 s | 4 |
 | 5 | Screen recording: Share, and the clip lands in a chat made for this | 4 |
+| 6 | Screen recording: Watch live, with the TV in the same shot if you can | 6 |
 
 Film 1 to 3 in one go, in a dim room without a lamp in the screen. Lock the focus and exposure on
 the TV. If dark bands roll over the picture, film at 30 fps instead of 60, or the reverse. Leave
@@ -40,7 +42,7 @@ own network, and deleting that clip on the phone page afterwards makes the link 
 
 **Photos worth having too:** the card on the TV from the sofa, and the whole phone page.
 
-Put the recordings side by side or one after the other, about 17 seconds in all, and save it as
+Put the recordings side by side or one after the other, about 25 seconds in all, and save it as
 `docs/media/demo.webp`, 900 pixels wide and under 5 MB:
 
 ```sh

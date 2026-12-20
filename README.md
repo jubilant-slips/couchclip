@@ -3,12 +3,14 @@
 <p align="center"><b>Did you see that?! Press a button, and send the last minute of your TV to family and friends.</b><br>
 A console-style share button for rooted LG TVs.</p>
 
-<p align="center"><img src="docs/media/demo.webp" width="900" alt="A cartoon squirrel is caught on TV. A button on the remote brings up a small QR code. An iPhone opens the clip, plays it, and saves it to Photos from the share sheet."></p>
+<p align="center"><img src="docs/media/demo.webp" width="900" alt="A cartoon squirrel is caught on TV. A button on the remote brings up a small QR code. An iPhone opens the clip, plays it, and saves it to Photos from the share sheet. Then it taps Watch live, and shows what is on the TV."></p>
 
 <p align="center"><sub>The card and the phone page are the real ones, on a simulated iPhone. The TV is drawn around them. Film: <a href="https://peach.blender.org/about/">Big Buck Bunny</a>, © Blender Foundation, <a href="https://creativecommons.org/licenses/by/3.0/">CC BY 3.0</a>.</sub></p>
 
 - **It is always ready.** Your TV remembers the last minute of whatever is on. You press *after* the good bit.
 - **Nothing to install on your phone.** Scan the code, pick 15 seconds, 30 seconds or a minute, and tap Share.
+- **Leave the room and keep watching.** Your phone can show what is on the TV live, and turn the TV off if you are not
+  coming back.
 - **It stays at home.** No account and no cloud. Clips go from your TV to your phone over your own Wi-Fi.
 - **It tidies up after itself.** The oldest clips make way for new ones, so your TV does not fill up.
 - **It works with ambient lights.** It can feed Hyperion or HyperHDR while it records.
@@ -129,8 +131,8 @@ There is no time limit, and no warning before a clip goes, so **download the one
 ## Who can see them?
 
 Nothing is sent to us or anyone else, and only the TV itself can save a clip. Anyone on your home network who has
-opened one of your clips can see and delete all of them, watch what is on your TV, and turn the TV off, so share the clip and not the link. Do
-not open the TV's ports 8095 or 8096 to the internet.
+opened one of your clips can see and delete all of them, watch what is on your TV, and turn the TV off, so share the
+clip and not the link. Do not open the TV's ports 8095 or 8096 to the internet.
 
 Please share with care: what is on your TV usually belongs to someone, and a short clip to a family chat is not the
 same as posting it in public.
