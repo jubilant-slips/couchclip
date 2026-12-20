@@ -423,6 +423,9 @@ def convert(paths, dst):
         with open(part, "wb") as f:
             f.write(ftyp + moov(offset) + u32(sum(map(len, ordered)) + 8) + b"mdat")
             f.writelines(ordered)
+            # Or a power cut soon after could leave an empty file under the final name.
+            f.flush()
+            os.fsync(f.fileno())
         os.replace(part, dst)
     except BaseException:
         if os.path.exists(part):

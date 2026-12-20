@@ -83,7 +83,7 @@ def save():
 
 def fake(name, mb, age):
     with open(os.path.join(CLIPS, name), "wb") as f:
-        f.write(b"\0\0\0\x08ftyp\0\0\0\x08moov")
+        f.write(b"\0\0\0\x08ftyp\0\0\0\x08moov" + struct.pack(">I", (mb << 20) - 16) + b"mdat")
         f.truncate(mb << 20)
     os.utime(os.path.join(CLIPS, name), (time.time() - age,) * 2)
 
@@ -132,8 +132,24 @@ print("     clips kept, MB free:", sizes)
 assert sizes["tiny"][0] >= 4 and sizes["tiny"][1] >= 140 and sizes["this TV"][0] > 45 and sizes["big"][0] > 180, sizes
 
 fake("replay-found.mp4", 1, 99999)  # saved without the server
+# What a power cut can leave: clips that are empty, cut off or only zeros, in the index or
+# not, and an empty key, which must not become a link that anyone can guess.
+fake("replay-cut.mp4", 1, 99999)
+os.truncate(CLIPS + "/replay-cut.mp4", 500000)
+for name, data in (("replay-empty.mp4", b""), ("replay-short.mp4", b"\0\0"), ("replay-zeros.mp4", bytes(99999)), (".key", b"")):
+    with open(os.path.join(CLIPS, name), "wb") as f:
+        f.write(data)
+with open(CLIPS + "/.index.json", "w") as f:
+    json.dump({"A" * 14: {"file": "replay-empty.mp4", "saved": 1, "duration": 60, "size": 9, "sound": None}}, f)
 server = start()
 try:
+    assert call("GET", "/r/")[0].status == 404 and call("GET", "/r//clips")[0].status == 404
+    with open(CLIPS + "/.key") as f:
+        assert re.match(r"[\w-]{16}$", f.read())
+    assert stat.S_IMODE(os.stat(CLIPS + "/.key").st_mode) == 0o600
+    assert call("GET", "/c/" + "A" * 14)[0].status == 404
+    for name in ("cut", "empty", "short", "zeros"):
+        os.remove(CLIPS + "/replay-%s.mp4" % name)  # left alone by the server; the rest counts clips
     touch(60)
     assert api("press", want=409)["error"] == "off"
     touch()

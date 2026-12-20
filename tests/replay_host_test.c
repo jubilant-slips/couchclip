@@ -1,7 +1,9 @@
 // Host test for the replay thread: offers frames slower than the output rate
 // and checks the encoder pipe receives a constant 30 fps stream of whole
-// frames, and that a dying encoder is restarted without blocking offers.
+// frames, and that an encoder that dies or gets stuck is restarted without
+// blocking offers, and never holds up the stop.
 #include "replay.h"
+#include "utils.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -103,6 +105,39 @@ int main(void)
     replay_stop(r);
     snprintf(out, sizeof(out), "%s/encoder.log.1", dir);
     assert(file_size(out) == (long)strlen("broken\n"));
+
+    // Encoder that stops reading, and does not end when asked: stop still returns. The
+    // service stops on every standby, from the thread that answers everything else.
+    cfg.pipeline = "trap '' TERM; exec sleep 1000";
+    r = replay_start(&cfg);
+    assert(r);
+    for (int i = 0; i < 60; i++) {
+        replay_offer(r, &video, &ui);
+        usleep(33333);
+    }
+    alarm(30); // rather fail than hang
+    uint64_t t0 = getticks_us();
+    replay_stop(r);
+    alarm(0);
+    printf("stop with a stuck encoder: %.1f s\n", (getticks_us() - t0) / 1e6);
+    assert(getticks_us() - t0 < 6000000);
+
+    // Encoder that gets stuck once: it is replaced, and the recording goes on.
+    char once[700];
+    snprintf(once, sizeof(once), "[ ! -e %s/stuck ] || exec cat > %s/again.nv12; touch %s/stuck; exec sleep 1000", dir, dir, dir);
+    cfg.pipeline = once;
+    r = replay_start(&cfg);
+    assert(r);
+    for (int i = 0; i < 18 * 30; i++) {
+        replay_offer(r, &video, &ui);
+        usleep(33333);
+    }
+    replay_get_status(r, &status);
+    assert(status.restarts == 1 && status.encoding);
+    replay_stop(r);
+    snprintf(out, sizeof(out), "%s/again.nv12", dir);
+    printf("after a stuck encoder: %ld frames\n", file_size(out) / (long)frame);
+    assert(file_size(out) / (long)frame > 30 && file_size(out) % (long)frame == 0);
     printf("OK\n");
     free(nv12); free(argb); free(vbuf);
     return 0;
