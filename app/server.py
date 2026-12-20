@@ -247,7 +247,9 @@ def check_index():
 
     A damaged clip is not listed. Its file stays until make_room() gets to it."""
     there = set()
-    for e in os.scandir(CLIPS):
+    for e in list(os.scandir(CLIPS)):
+        if re.match(r"replay-.*\.mp4\.part$", e.name):  # a save that a power cut stopped
+            remove(e.name)
         if re.match(r"replay-.*\.mp4$", e.name):
             if whole(e.path):
                 there.add(e.name)

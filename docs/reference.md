@@ -6,6 +6,7 @@ The details behind the [README](../README.md). What was measured on the TV is in
 - [How it works](#how-it-works)
 - [The button, the card and the phone page](#the-button-the-card-and-the-phone-page)
 - [Settings](#settings)
+- [SSH key](#ssh-key)
 - [Sound](#sound)
 - [Tested TVs](#tested-tvs)
 - [Status](#status)
@@ -123,6 +124,23 @@ The engine can only open `libvtcapture` when it runs as an installed service tha
 Homebrew Channel has elevated; from `/tmp`, for example, it cannot capture the
 video layer.
 
+## SSH key
+
+Homebrew Channel lets `root` in with the password `alpine` until the TV has an SSH key. With a key,
+and after a restart, the password no longer works, and `install-tv.sh` does not ask for one. If you
+have no key yet, make one with `ssh-keygen`. Then put it on the TV:
+
+```sh
+ssh root@TV_ADDRESS 'mkdir -p -m 700 ~/.ssh && cat >> ~/.ssh/authorized_keys' < ~/.ssh/id_ed25519.pub
+```
+
+**Before you restart the TV,** check that the key works, or you lock yourself out. This has to print
+`ok` without asking for a password:
+
+```sh
+ssh -o PasswordAuthentication=no root@TV_ADDRESS echo ok
+```
+
 ## Sound
 
 Off by default. On an LG B4, this turns it on. Then restart the TV:
@@ -169,17 +187,17 @@ add yours, whether it works or not.
 
 ## Status
 
-Prototype. The standalone package, installed with `lights` on the TV below, captured
+Beta. The standalone package, installed with `lights` on the TV above, captured
 video and UI, fed HyperHDR and saved a clip with sound, in a run of a few minutes.
 After a reboot the lights came on and the save button worked. Installing without
-`lights` recorded and saved a clip, and `remove` turned PicCap back on. Not tried
-yet: runs of hours, standby, and HDMI sources.
+`lights` recorded and saved a clip, and `remove` turned PicCap back on. A clip from
+an HDMI device worked too. Not tried yet: runs of hours, and standby.
 
 With the engine inside PicCap, it worked on an LG OLED65B4AUA, webOS 10.3.2,
 firmware 33.31.75: 720p30 with sound, next to HyperHDR. With made-up
 flashes and beeps (`tests/replay_av_test.c`, `REAL_ENCODER=1`) the TV's recorder
-puts the sound within about 10 ms of the picture. Not checked yet: long runs, HDMI
-and protected sources, Bluetooth sound, and the offset with real video, which adds
+puts the sound within about 10 ms of the picture. Not checked yet: long runs,
+protected sources, Bluetooth sound, and the offset with real video, which adds
 the TV's own capture delays.
 
 ## Build

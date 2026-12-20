@@ -31,7 +31,8 @@ and measurements in [docs/findings.md](docs/findings.md).
 
 1. Ask for the TV's model and address, and whether they use PicCap, Hyperion or HyperHDR.
 2. Check that `ssh root@TV_ADDRESS true` works. If not: SSH is turned on in Homebrew Channel's
-   settings. If it asks for a password, the person types it.
+   settings. If it asks for a password, the person types it. It is `alpine` until they change it or
+   add an [SSH key](docs/reference.md#ssh-key).
 3. Get the package from [Releases](https://github.com/jubilant-slips/couchclip/releases) and check
    it against its `.sha256`. If there is no release, [build one](docs/reference.md#build). The
    installer does not work from a plain checkout, because the recorder has to be compiled.
