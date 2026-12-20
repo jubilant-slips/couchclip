@@ -1,7 +1,10 @@
 #!/usr/bin/env python3
-"""Remux an MPEG-TS file (H.264, optionally with AAC or AC-3 sound) into a faststart MP4.
+"""Remux MPEG-TS (H.264, optionally with AAC or AC-3 sound) into a faststart MP4.
 
-usage: ts2mp4.py IN.ts OUT.mp4
+usage: ts2mp4.py IN.ts [IN.ts ...] OUT.mp4
+
+Several inputs are the parts of one recording, in order. Only one of them is in
+memory at a time, next to the pictures and sound taken out of them.
 
 Runs on the TV (python3 standard library only), because the TV's tsdemux does
 not link to h264parse ! mp4mux. Nothing is re-encoded. Handles what rvenc
@@ -24,8 +27,15 @@ AC3_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320,
             384, 448, 512, 576, 640)
 
 
-def packets(data):
-    """Yields (pid, payload_unit_start, payload) for each whole TS packet."""
+def packets(paths):
+    """Yields (pid, payload_unit_start, payload) for each whole TS packet of these files."""
+    for path in paths:
+        with open(path, "rb") as f:
+            data = f.read()
+        yield from packets_in(data)
+
+
+def packets_in(data):
     i, end = 0, len(data) - 187
     while i < end:
         if data[i] != 0x47:
@@ -51,10 +61,10 @@ def is_ac3(stream_type, descriptors):
     return stream_type == 0x81
 
 
-def find_pids(data):
+def find_pids(paths):
     """Returns (video pid, audio pid or None, whether it is AAC) from the program tables."""
     pmt_pid = None
-    for pid, start, p in packets(data):
+    for pid, start, p in packets(paths):
         if not start or pid not in (0, pmt_pid):
             continue
         s = p[1 + p[0]:]  # skip the pointer field
@@ -80,13 +90,15 @@ def find_pids(data):
     raise ValueError("no H.264 stream found")
 
 
-def pes_packets(data, wanted):
-    """Returns [(pts or None, payload)], one entry per PES packet."""
-    out, cur = [], None
-    for pid, start, p in packets(data):
+def pes_packets(paths, wanted):
+    """Yields (pts or None, payload) for each PES packet. One may go on in the next file."""
+    pts, cur = None, None
+    for pid, start, p in packets(paths):
         if pid != wanted:
             continue
         if start:
+            if cur is not None:
+                yield pts, cur
             if p[:3] != b"\0\0\1":
                 cur = None
                 continue
@@ -96,10 +108,18 @@ def pes_packets(data, wanted):
                 pts = ((b[0] >> 1 & 7) << 30 | b[1] << 22 | (b[2] >> 1) << 15
                        | b[3] << 7 | b[4] >> 1)
             cur = bytearray(p[9 + p[8]:])
-            out.append((pts, cur))
         elif cur is not None:
             cur += p
-    return out
+    if cur is not None:
+        yield pts, cur
+
+
+def all_but_last(items):
+    held = None
+    for item in items:
+        if held is not None:
+            yield held
+        held = item
 
 
 def nals(es):
@@ -171,10 +191,10 @@ def durations(times):
     return [s if 0 < s <= CLOCK else usual for s in steps] + [usual]
 
 
-def ac3_frames(data, pid):
+def ac3_frames(paths, pid):
     """Returns [(pts, frame)] for every complete AC-3 frame."""
     out = []
-    for pts, es in pes_packets(data, pid):
+    for pts, es in pes_packets(paths, pid):
         i = 0
         while pts is not None and i + 8 <= len(es) and es[i:i + 2] == b"\x0b\x77":
             code = es[i + 4] & 0x3F
@@ -189,10 +209,10 @@ def ac3_frames(data, pid):
     return out
 
 
-def aac_frames(data, pid):
+def aac_frames(paths, pid):
     """Returns [(pts, frame)] for every complete AAC frame, and the decoder's settings."""
     out, config = [], None
-    for pts, es in pes_packets(data, pid):
+    for pts, es in pes_packets(paths, pid):
         i = 0
         while pts is not None and i + 7 <= len(es) and es[i] == 0xFF and es[i + 1] & 0xF6 == 0xF0:
             size = (es[i + 3] & 3) << 11 | es[i + 4] << 3 | es[i + 5] >> 5
@@ -341,13 +361,11 @@ def starts_of(durs):
     return out
 
 
-def convert(src, dst):
-    with open(src, "rb") as f:
-        data = f.read()
-    video_pid, audio_pid, aac = find_pids(data)
+def convert(paths, dst):
+    video_pid, audio_pid, aac = find_pids(paths)
     samples, times, keys = [], [], []
     sps = pps = None
-    for pts, es in pes_packets(data, video_pid)[:-1]:
+    for pts, es in all_but_last(pes_packets(paths, video_pid)):
         units, key = [], False
         for nal in nals(es):
             kind = nal[0] & 0x1F
@@ -373,7 +391,7 @@ def convert(src, dst):
 
     sound, sound_durs, delay, entry = [], [], 0, b""
     if audio_pid is not None and times[0] is not None:
-        frames, config = aac_frames(data, audio_pid) if aac else (ac3_frames(data, audio_pid), None)
+        frames, config = aac_frames(paths, audio_pid) if aac else (ac3_frames(paths, audio_pid), None)
         per_frame = AAC_SAMPLES if aac else AC3_SAMPLES
         kept = [(pts - times[0], frame) for pts, frame in frames
                 if 0 <= pts - times[0] < total]
@@ -416,9 +434,9 @@ def convert(src, dst):
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 3:
-        sys.exit("usage: ts2mp4.py IN.ts OUT.mp4")
+    if len(sys.argv) < 3:
+        sys.exit("usage: ts2mp4.py IN.ts [IN.ts ...] OUT.mp4")
     try:
-        convert(sys.argv[1], sys.argv[2])
+        convert(sys.argv[1:-1], sys.argv[-1])
     except (OSError, ValueError, IndexError) as e:
         sys.exit("ts2mp4: %s" % e)

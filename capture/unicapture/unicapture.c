@@ -1,4 +1,5 @@
 #include "unicapture.h"
+#include "blend.h"
 #include "converter.h"
 #include "rate_check.h"
 #include "replay.h"
@@ -466,7 +467,7 @@ void* unicapture_run(void* data)
                         width,
                         height);
 
-                    BlendPlane(ui_frame_converted.planes[0].buffer,
+                    blend_plane(ui_frame_converted.planes[0].buffer,
                         ui_frame_converted.planes[0].stride,
                         video_frame_converted.planes[0].buffer,
                         video_frame_converted.planes[0].stride,
@@ -477,7 +478,7 @@ void* unicapture_run(void* data)
                         width,
                         height);
 
-                    BlendPlane(ui_frame_converted.planes[1].buffer,
+                    blend_plane(ui_frame_converted.planes[1].buffer,
                         ui_frame_converted.planes[1].stride,
                         video_frame_converted.planes[1].buffer,
                         video_frame_converted.planes[1].stride,

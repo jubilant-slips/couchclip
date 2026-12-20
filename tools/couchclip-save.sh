@@ -9,8 +9,9 @@
 #
 # Freezing hard-links the segments (no copy, they survive the ring deleting
 # them) and records how many bytes the newest segment had, so a menu shown
-# after the press never ends up in the clip. Export joins segments and remuxes
-# MPEG-TS to MP4 without re-encoding.
+# after the press never ends up in the clip. Export remuxes the segments from
+# MPEG-TS to one MP4 without re-encoding, and without a joined copy: the buffer is
+# in memory, and a copy of a minute would take 32 MB more of it.
 #
 # Segments are picked by age (their last-write time), because their length
 # follows the encoder's GOP rather than a fixed duration.
@@ -59,41 +60,31 @@ export_clip() {
     [ -d "$snap" ] || die "no such snapshot: $id"
     mkdir -p "$CLIPS"
 
-    newest="$snap/$(cat "$snap/.newest")"
-    cut=$(cat "$snap/.cut")
+    newest=$(cat "$snap/.newest")
     start=$(( $(cat "$snap/.time") - secs ))
 
     # Every closed segment that ended inside the window, then the one that was
     # being written at the freeze (cut to its size at that moment).
     files=""
     for f in $(ls -1 "$snap"/seg*.ts); do
-        [ "$f" = "$newest" ] && continue
+        [ "$f" = "$snap/$newest" ] && continue
         [ "$(stat -c %Y "$f")" -ge "$start" ] && files="$files $f"
     done
-    files="$files $newest"
-
-    joined="$snap/joined.ts"
-    : > "$joined"
-    for f in $files; do
-        if [ "$f" = "$newest" ]; then
-            head -c "$cut" "$f" >> "$joined"
-        else
-            cat "$f" >> "$joined"
-        fi
-    done
+    head -c "$(cat "$snap/.cut")" "$snap/$newest" > "$snap/last.ts"
+    files="$files $snap/last.ts"
 
     clip="$CLIPS/replay-${id#snap-}-${secs}s.mp4"
     if [ -f "$HERE/ts2mp4.py" ]; then
-        remux() { python3 "$HERE/ts2mp4.py" "$joined" "$clip"; }
+        remux() { python3 "$HERE/ts2mp4.py" $files "$clip"; }
     else
-        remux() { gst-launch-1.0 -q filesrc location="$joined" ! tsdemux ! h264parse \
+        remux() { cat $files | gst-launch-1.0 -q fdsrc fd=0 ! tsdemux ! h264parse \
             ! mp4mux faststart=true ! filesink location="$clip"; }
     fi
     if ! remux > "$snap/remux.log" 2>&1; then
         cp "$snap/remux.log" "$CLIPS/.last-remux-error.log" 2>/dev/null || true
         die "remux failed, see $CLIPS/.last-remux-error.log"
     fi
-    rm -f "$joined"
+    rm -f "$snap/last.ts"
     [ -n "${COUCHCLIP_KEEP:-}" ] || rm -rf "$snap"
     echo "$clip"
 }

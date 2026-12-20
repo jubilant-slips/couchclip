@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "replay.h"
+#include "blend.h"
 #include "log.h"
 #include "replay_aac.h"
 #include "replay_audio.h"
@@ -21,6 +22,10 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#ifndef F_SETPIPE_SZ
+#define F_SETPIPE_SZ 1031 // missing from the TV toolchain's headers
+#endif
 
 #define REPLAY_ENCODER_RETRY_US 2000000
 #define REPLAY_STATS_INTERVAL_US 10000000
@@ -273,6 +278,9 @@ static int encoder_open(replay_state_t* this)
         ERR("replay: pipe failed: %s", strerror(errno));
         return -1;
     }
+    // A picture is 1.4 MB. Through the usual 64 kB it takes some 20 rounds of waking
+    // the encoder and waiting for it. Without the larger pipe it still works.
+    fcntl(fds[1], F_SETPIPE_SZ, 1 << 20);
     if (this->audio != NULL && pipe2(audio_fds, O_CLOEXEC) != 0) {
         ERR("replay: audio pipe failed: %s", strerror(errno));
         close(fds[0]);
@@ -455,8 +463,8 @@ static void* replay_run(void* data)
             } else if (have_ui && coverage == UI_OPAQUE) {
                 memcpy(this->out, this->ui_nv12, this->nv12_size);
             } else if (have_video && have_ui) {
-                BlendPlane(this->ui_nv12, w, this->work_video, w, this->ui_alpha, w, this->out, w, w, h);
-                BlendPlane(this->ui_nv12 + this->y_size, w, this->work_video + this->y_size, w,
+                blend_plane(this->ui_nv12, w, this->work_video, w, this->ui_alpha, w, this->out, w, w, h);
+                blend_plane(this->ui_nv12 + this->y_size, w, this->work_video + this->y_size, w,
                     this->ui_alpha, w * 2, this->out + this->y_size, w, w, h / 2);
             } else if (have_video) {
                 memcpy(this->out, this->work_video, this->nv12_size);

@@ -1,5 +1,6 @@
 add_library(unicapture STATIC
         unicapture.c
+        blend.c
         converter.c
         rate_check.c
         replay.c
