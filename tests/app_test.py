@@ -72,7 +72,10 @@ def packets(path, stream):
 
 def save():
     touch()
-    token = api("press")["token"]
+    pressed = api("press")
+    with open("app/appinfo.json") as f:  # by this the app knows that it is not an older server
+        assert pressed["app"] == json.load(f)["id"]
+    token = pressed["token"]
     for _ in range(100):
         state = api("status", {"token": token})
         if state["ready"] or state["error"]:

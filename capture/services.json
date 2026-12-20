@@ -1,10 +1,10 @@
 {
-  "id": "org.couchclip.app.service",
+  "id": "io.github.jubilantslips.couchclip.service",
   "description": "CouchClip recorder",
   "engine": "native",
   "executable": "hyperion-webos",
   "services": [{
-    "name": "org.couchclip.app.service",
+    "name": "io.github.jubilantslips.couchclip.service",
     "description": "CouchClip recorder"
   }]
 }

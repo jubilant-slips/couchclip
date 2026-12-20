@@ -6,10 +6,11 @@ lights.
 
 ## If you use PicCap now
 
-Install with `lights`: `./install-tv.sh TV_ADDRESS lights`. CouchClip copies PicCap's
+Choose "Set up, and keep my lights" when the app asks, or install with
+`./install-tv.sh TV_ADDRESS lights`. CouchClip copies PicCap's
 settings, turns PicCap off, and sends the same picture to the same Hyperion or
-HyperHDR server. PicCap stays installed with its settings. `remove` turns it back
-on, and so does the installer if the recorder does not start. Do not open PicCap
+HyperHDR server. PicCap stays installed with its settings. Removing CouchClip turns it
+back on, and so does the setup if the recorder does not start. Do not open PicCap
 meanwhile: that starts its capture, and the TV allows only one.
 
 Without `lights`, the installer stops if PicCap is on.

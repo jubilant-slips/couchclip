@@ -49,4 +49,6 @@ git tag 0.3.0 && git push origin 0.3.0
 ```
 
 GitHub runs the tests, builds the package with that version and publishes it under
-Releases. Versions that start with 0 are marked as a pre-release.
+Releases. Versions that start with 0 are marked as a pre-release. It also puts the new version in
+`repo.json` on the `homebrew` branch, where TVs that added it to Homebrew Channel find the update.
+Do not edit that branch: each release replaces it.

@@ -30,6 +30,9 @@ and measurements in [docs/findings.md](docs/findings.md).
 
 ### Install
 
+Someone without a computer can add the list in the [README](README.md#with-only-the-tv) to Homebrew
+Channel, and open the app, which does steps 4 and 5. With one:
+
 1. Ask for the TV's model and address, and whether they use PicCap, Hyperion or HyperHDR.
 2. Check that `ssh root@TV_ADDRESS true` works. If not: SSH is turned on in Homebrew Channel's
    settings. If it asks for a password, the person types it. It is `alpine` until they change it or
@@ -51,7 +54,7 @@ and measurements in [docs/findings.md](docs/findings.md).
    to`. If it fails, it puts PicCap back by itself.
 6. Check the line that starts with `sound:`. If no device was found, clips are silent: see
    [No sound?](docs/reference.md#no-sound)
-7. They point a remote button at the app `org.couchclip.app`, for example with Glasshouse.
+7. They point a remote button at the app `io.github.jubilantslips.couchclip`, for example with Glasshouse.
 8. Wait a minute for the buffer to fill, then have them press it, scan the code, and play the clip.
 9. Offer to help them say how their TV did in a
    [new issue](https://github.com/jubilant-slips/couchclip/issues/new/choose). That is the most
@@ -70,7 +73,7 @@ logs do not survive that. It saves `couchclip-report-DATE.txt` in the current fo
 | Card: "The TV is out of space" (`full`) | Under 200 MB free, also after old clips were deleted | Delete clips or an app |
 | Card: "CouchClip is not running" (`none`) | Nothing answers on port 8095 | Clip server log |
 | Card: "The clip was not saved" (`failed`) | Joining or converting the clip failed | `Last failed save` and the clip server log |
-| `elevated` is false, or no `videoBackend` | Homebrew Channel did not give the recorder its rights | Install again. Update Homebrew Channel if that does not help |
+| `elevated` is false, or no `videoBackend` | Homebrew Channel did not give the recorder its rights. The clip server tries again every two minutes | Install again. Update Homebrew Channel if that does not help |
 | No picture but the menus are there, or the reverse | One of the two capture libraries does not work on this model | Report it: this is per model |
 | Clip without sound | Nothing was playing, the TV's device is not known, or another program has it | `soundDevice` and `soundHeard` in the report, then the sound recorder log. An older `replay-audio` or `replay-audio-device` in the settings still counts |
 | Silent only in Chrome | The TV has no `libavcodec.so.59`, so the sound is AC-3 | Nothing to fix. It plays in VLC |
@@ -85,16 +88,19 @@ logs do not survive that. It saves `couchclip-report-DATE.txt` in the current fo
 
 | Path | What |
 | --- | --- |
+| `/media/developer/apps/usr/palm/services/io.github.jubilantslips.couchclip.service/` | The programs: recorder, clip server and `setup.py`. Replaced by updates |
 | `/media/developer/couchclip/config.json` | Settings, kept by updates. [All keys](docs/reference.md#settings) |
 | `/media/developer/couchclip/clips/` | Saved clips, with `.index.json`, `.key` (links) and `.tls-*.pem` (certificate) |
 | `/media/developer/couchclip/server.log` | Clip server log |
 | `/media/developer/couchclip/install-error.txt` | Why the last install failed |
 | `/media/developer/couchclip/piccap-off` | There while CouchClip has taken over from PicCap |
 | `/tmp/couchclip/` | The last minute, in memory, with `encoder.log` and `arecord.log` |
-| `/var/lib/webosbrew/init.d/70-couchclip` | Starts it with the TV |
+| `/var/lib/webosbrew/init.d/70-couchclip` | Starts it with the TV: a link to `run.sh` |
 
-App `org.couchclip.app`, recorder service `org.couchclip.app.service`, ports 8095 (HTTP) and 8096
-(HTTPS).
+App `io.github.jubilantslips.couchclip`, recorder service the same with `.service`, ports 8095 (HTTP)
+and 8096 (HTTPS). There is no `-` in it, as in the GitHub name, because the TV refuses that in a service. Up to 0.3.0 the app was `org.couchclip.app`, and its programs were in
+`/media/developer/couchclip`. Setting up a later version removes both, and a button for the old app has to
+be pointed at the new one.
 
 ### How storage works
 
@@ -105,7 +111,7 @@ App `org.couchclip.app`, recorder service `org.couchclip.app.service`, ports 809
 - Before and after each save, `make_room()` in `app/server.py` deletes the oldest clips while all
   of them take more than half of (clips + free space). The newest always stays. There is no age
   limit, and a clip that was downloaded is treated like any other.
-- `COUCHCLIP_MAX_MB` sets a fixed limit instead. Export it in `app/run.sh`, which an update
+- `COUCHCLIP_MAX_MB` sets a fixed limit instead. Export it in `run.sh` on the TV, which an update
   overwrites.
 - `remove` keeps the clips and settings.
 
@@ -121,6 +127,10 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for tests, pull requests and releases, a
 - The capture thread feeds the lights and must never wait for the recording.
 - `app/index.html` runs on the TV: plain ES5, no libraries. `app/server.py` and `app/setup.py` use
   only Python's standard library. `tools/tv-report.sh` must run in BusyBox `sh` and only read.
+- Homebrew Channel runs nothing of ours when it installs, updates or removes the app. Opening the app
+  does the rest (`setUp()` in `app/index.html`, `start()` in `app/setup.py`), and the clip server
+  watches for a new package or none (`watch_package()`). Leave nothing behind that still runs or breaks
+  the boot, because [their repository](https://github.com/webosbrew/apps-repo) does not take such apps.
 - Only `/api/` on the TV itself may save. Keep the check in `from_tv_app()`, and keep every link
   behind a random token.
 - Users see what the card and the phone page say, so write it for someone holding a remote.

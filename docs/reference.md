@@ -4,6 +4,7 @@ The details behind the [README](../README.md). What was measured on the TV is in
 [findings.md](findings.md).
 
 - [How it works](#how-it-works)
+- [Installing](#installing)
 - [The button, the card and the phone page](#the-button-the-card-and-the-phone-page)
 - [Settings](#settings)
 - [SSH key](#ssh-key)
@@ -30,10 +31,28 @@ MIT), and takes PicCap's place if you have lights. One capture feeds both:
 `tools/couchclip-save.sh 30` joins the newest segments and remuxes them to MP4
 without re-encoding.
 
+## Installing
+
+Homebrew Channel unpacks the package and runs nothing from it. So the app does the rest the first time
+it is opened, as root through Homebrew Channel: it checks the TV, gives the recorder its rights, starts
+it, and links `/var/lib/webosbrew/init.d/70-couchclip` to `run.sh` in the package, which starts the clip
+server with the TV. If the recorder does not start, all of that is undone. `install-tv.sh` does the same
+from a computer (`app/setup.py`).
+
+While it runs, the clip server looks every 5 seconds whether the package is still the same:
+
+- **Updated:** an update takes the recorder's rights away, so it gives them again and starts the new version.
+- **Gone for 30 seconds:** the app was removed. It stops the recorder, takes away the link at boot, frees the
+  buffer and turns PicCap back on if CouchClip had turned it off. If the TV is unplugged before that, PicCap
+  stays off until you turn it on, with its autostart.
+
+Settings and clips are outside the package, in `/media/developer/couchclip`, so they stay in both cases. Delete
+the clips on your phone before you uninstall, if you do not want them.
+
 ## The button, the card and the phone page
 
-The installer adds the CouchClip app, the recorder as its service, and a clip
-server that starts both at boot from `/var/lib/webosbrew/init.d/70-couchclip`. Point a remote button at the app, for
+The package has the CouchClip app, the recorder as its service, and a clip
+server that starts both at boot, see [Installing](#installing). Point a remote button at the app, for
 example with [Glasshouse](https://github.com/rorygallagher2024/glasshouse)
 (Remote, then the button, then CouchClip).
 
@@ -56,7 +75,7 @@ The TV keeps the whole minute, about 32 MB, in `/media/developer/couchclip/clips
 and cuts the shorter lengths as it sends them (`app/mp4cut.py`). Clips may take half
 of the space they and the free space make up together, so the TV always keeps at
 least as much free as they use. Over that, saving one deletes the oldest, so download
-the ones worth keeping. `COUCHCLIP_MAX_MB`, set in `app/run.sh`, sets a fixed limit
+the ones worth keeping. `COUCHCLIP_MAX_MB`, set in `run.sh`, sets a fixed limit
 instead.
 
 **Share** opens the phone's share sheet with the clip, to send it in a message or
@@ -88,7 +107,7 @@ Settings are in `/media/developer/couchclip/config.json` on the TV, and survive 
 the TV after a change. `address` and `port` are the [lighting server](lights.md)'s; without an
 `address` it only records.
 
-The installer sets `"replay": true` and `"autostart": true`. Other keys, with defaults:
+Setting it up sets `"replay": true` and `"autostart": true`. Other keys, with defaults:
 `replay-width` 1280, `replay-height` 720, `replay-fps` 30, `replay-bitrate`
 4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
 3 (refresh the UI layer every N frames), `replay-dir` `/tmp/couchclip`,
@@ -213,7 +232,10 @@ Beta. The standalone package, installed with `lights` on the TV above, captured
 video and UI, fed HyperHDR and saved a clip with sound, in a run of a few minutes.
 After a reboot the lights came on and the save button worked. Installing without
 `lights` recorded and saved a clip, and `remove` turned PicCap back on. A clip from
-an HDMI device worked too. Not tried yet: runs of hours, and standby.
+an HDMI device worked too. Installed by Homebrew Channel and set up on the TV's screen,
+it replaced 0.3.0, recorded with sound and lights and saved a clip, and an update
+started again by itself. After a restart of the TV, recording and the lights came back.
+Not tried yet: runs of hours, standby, and removing it with Homebrew Channel.
 
 With the engine inside PicCap, it worked on an LG OLED65B4AUA, webOS 10.3.2,
 firmware 33.31.75: 720p30 with sound, next to HyperHDR. With made-up
@@ -224,7 +246,8 @@ the TV's own capture delays.
 
 ## Build
 
-With Docker, this makes `dist/couchclip-VERSION.tar.gz`, ready to install:
+With Docker, this makes `dist/couchclip-VERSION.tar.gz` with `install-tv.sh`, and the package in it also by
+itself, as `.ipk`:
 
 ```sh
 docker build --platform linux/amd64 -t couchclip-build docker
@@ -256,6 +279,7 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 | `capture/` | hyperion-webos fork; replay code in `unicapture/replay.c` |
 | `app/` | The card on the TV, the clip server and the phone page |
 | `tools/install-tv.sh` | Install or remove a package on a TV; `app/setup.py` is its half on the TV |
+| `scripts/ipk.py` | Makes the package, and the list that Homebrew Channel reads |
 | `tools/tv-report.sh` | What `check` and `report` run on the TV. It only reads |
 | `tools/couchclip-save.sh` | Save the last N seconds as MP4 |
 | `tools/replay-config.example.json` | The replay settings, with their defaults |

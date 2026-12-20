@@ -27,8 +27,9 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import setup
 from mp4cut import cut, silent
-from setup import SERVICE, luna, piccap_capturing
+from setup import luna, piccap_capturing
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PORT = int(os.environ.get("COUCHCLIP_PORT", "8095"))
@@ -39,7 +40,7 @@ INDEX = os.path.join(CLIPS, ".index.json")
 KEY = os.path.join(CLIPS, ".key")
 TLS = os.path.join(CLIPS, ".tls-%s.pem")  # for one address: private key, certificate, then its authority
 TLS_DAYS = 820  # iPhones refuse more than 825
-APP = "org.couchclip.app"
+APP = setup.ID
 LENGTH = 60  # s saved on each press
 CUTS = ("15", "30", "60")
 # Capitals and digits only: the QR code stays small (see qr.js).
@@ -48,6 +49,8 @@ STALE = 10  # s without a new segment: nothing is being recorded
 MIN_FREE = 200 << 20
 MAX_CLIPS = int(os.environ.get("COUCHCLIP_MAX_MB", "0")) << 20  # 0: depends on the TV, see limit()
 LOAD_CHECK = 120  # s between checks that the recorder runs and the app is loaded
+PACKAGE_CHECK = 5  # s between looks at whether the package is still the one that runs
+PACKAGE_GONE = 30  # s without a package: not being updated, but removed
 
 lock = threading.Lock()  # guards index
 exporting = threading.Lock()  # one remux at a time, it is heavy for the TV
@@ -186,7 +189,8 @@ def press():
     saving.add(token)
     threading.Thread(target=save, args=(token, snap)).start()
     host = lan_address()
-    return {"token": token, "url": "HTTP://%s:%d/C/%s" % (host, PORT, token) if host else None}
+    # An app that gets another name back, or none, talks to the server of an earlier version.
+    return {"app": APP, "token": token, "url": "HTTP://%s:%d/C/%s" % (host, PORT, token) if host else None}
 
 
 def save(token, snap):
@@ -531,8 +535,9 @@ def keep_ready():
         return luna("luna://" + uri, params, lambda s: s.rstrip().endswith("}"))
     while True:
         try:
-            if not piccap_capturing():
-                ask(SERVICE + "/status", {})
+            # A package that was replaced while this did not run has lost its rights.
+            if not piccap_capturing() and setup.engine_status().get("elevated") is False:
+                setup.give_rights()
             on = '"Active"' in ask("com.webos.service.tvpower/power/getPowerState", {})
             running = ask("com.webos.applicationManager/running", {}) if on else ""
             if '"running"' in running and '"%s"' % APP not in running:
@@ -542,6 +547,36 @@ def keep_ready():
         if card_closed.wait(LOAD_CHECK):
             card_closed.clear()
             time.sleep(1)  # the card fades out and closes
+
+
+def package():
+    """Which package is there: changes when it is replaced. None if there is none."""
+    try:
+        s = os.stat(os.path.join(setup.HERE, "server.py"))
+        return s.st_ino, s.st_mtime, s.st_size
+    except OSError:
+        return None
+
+
+def watch_package():
+    """Homebrew Channel replaces and removes the package without telling anyone, while this
+    runs on. Start the new one, or put the TV back as it was."""
+    ours, seen, gone = package(), None, 0
+    while True:
+        time.sleep(PACKAGE_CHECK)
+        now = package()
+        gone = 0 if now else gone + PACKAGE_CHECK
+        if gone >= PACKAGE_GONE:
+            print("the app was removed", flush=True)
+            setup.clean_up()
+            os._exit(0)
+        if now and now != ours and now == seen:  # the same twice: no longer being written
+            print("the app was updated", flush=True)
+            # In a session of its own, because it ends this process.
+            subprocess.Popen([sys.executable, os.path.join(setup.HERE, "setup.py"), "update"],
+                             cwd="/", start_new_session=True)
+            ours = now  # if that fails, go on with what runs
+        seen = now
 
 
 if __name__ == "__main__":
@@ -555,5 +590,7 @@ if __name__ == "__main__":
                 shutil.rmtree(os.path.join(RING, name), ignore_errors=True)
     if shutil.which("luna-send"):
         threading.Thread(target=keep_ready, daemon=True).start()
+    if HERE == setup.HERE:
+        threading.Thread(target=watch_package, daemon=True).start()
     threading.Thread(target=keep_secure, daemon=True).start()
     Server(("0.0.0.0", PORT), Handler).serve_forever()

@@ -12,7 +12,7 @@
 R="${COUCHCLIP_TEST_ROOT:-}"  # tests: a made-up TV in this folder
 D=$R/media/developer/couchclip
 SERVICES=$R/media/developer/apps/usr/palm/services
-OURS=$SERVICES/org.couchclip.app.service
+OURS=$SERVICES/io.github.jubilantslips.couchclip.service
 PICCAP=$SERVICES/org.webosbrew.piccap.service
 INIT=$R/var/lib/webosbrew/init.d
 RING=$R/tmp/couchclip
@@ -121,17 +121,19 @@ hardware() {
 
 installed() {
     head_ "CouchClip"
-    line version "$(cat "$D/app/version.txt" 2> /dev/null || echo unknown)"
-    line app "$(yes_no test -d "$R/media/developer/apps/usr/palm/applications/org.couchclip.app")"
+    line version "$(cat "$OURS/version.txt" 2> /dev/null || echo unknown)"
+    line app "$(yes_no test -d "$R/media/developer/apps/usr/palm/applications/io.github.jubilantslips.couchclip")"
+    # Its name up to 0.3.0. Setting up the new one removes it.
+    [ ! -d "$R/media/developer/apps/usr/palm/applications/org.couchclip.app" ] || line "old app" "still there"
     line "starts with TV" "$(yes_no test -e "$INIT/70-couchclip")"
-    line "clip server" "$(yes_no pgrep -f "$D/app/server.py")"
+    line "clip server" "$(yes_no pgrep -f "$OURS/server.py")"
     if runs_from "$OURS"; then
         line recorder running
         # Only when it runs: asking starts it, and PicCap may have the capture.
-        python3 -c 'import json, sys
+        python3 -B -c 'import json, sys
 sys.path.insert(0, sys.argv[1])
 import setup
-print(json.dumps(setup.engine_status(), indent=2))' "$D/app" 2>&1
+print(json.dumps(setup.engine_status(), indent=2))' "$OURS" 2>&1
     else
         line recorder "not running"
     fi

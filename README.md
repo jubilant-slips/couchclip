@@ -16,7 +16,7 @@ A console-style share button for rooted LG TVs.</p>
 > [!IMPORTANT]
 > **Do you use PicCap, Hyperion or HyperHDR for ambient lights?** Only one app at a time can capture an LG TV's
 > screen, so CouchClip has to take PicCap's place. It copies PicCap's settings and keeps your lights going. Install
-> it [with `lights`](#2-install-it), and do not open PicCap afterwards. [More about lights](docs/lights.md)
+> it [with `lights`](#2-install-it), or say yes when the app asks, and do not open PicCap afterwards. [More about lights](docs/lights.md)
 
 ## Will it work on my TV?
 
@@ -35,6 +35,23 @@ anything on the TV.
 Not tried yet: protected video, standby, and days of use.
 
 ## Get started
+
+There are two ways. Both end up the same, and you can switch between them.
+
+### With only the TV
+
+1. In Homebrew Channel, open the settings, choose **Add repository**, and enter:
+
+   ```text
+   https://raw.githubusercontent.com/jubilant-slips/couchclip/homebrew/repo.json
+   ```
+2. Go back, and install **CouchClip** from the list. Updates show up there too.
+3. Open CouchClip. It checks whether your TV can run it, and sets itself up when you say so. If PicCap is on, it offers
+   to keep your lights going.
+
+Then [pick a button](#3-pick-a-button).
+
+### With a computer
 
 You need a computer with a terminal (Mac, Linux, or WSL on Windows), and SSH turned on in Homebrew Channel's settings.
 If it asks for a password, that is `alpine`, unless you changed it. Anyone on your network can try that one too, so
@@ -122,6 +139,7 @@ same as posting it in public.
 | **PicCap is on** | Turn off PicCap and its autostart, then restart the TV. For lights, install with `lights` |
 | **The TV is out of space** | Delete clips on your phone, or remove an app |
 | **CouchClip is not running** | Restart the TV |
+| **The recorder did not start** | Your TV may not work with CouchClip. Everything is back as it was. Please make a report |
 | **Cannot reach the TV** | Is the TV on, and your phone on the same Wi-Fi? |
 | There is no sound | CouchClip may not know your model's sound yet. [What to do](docs/reference.md#no-sound) |
 
@@ -137,11 +155,13 @@ addresses and clip links, but issues are public, so have a look through it first
 
 ## Removing it
 
+Uninstall it in Homebrew Channel, and leave the TV on for a minute. Or from a computer:
+
 ```sh
 ./install-tv.sh TV_ADDRESS remove
 ```
 
-This turns PicCap back on if CouchClip had turned it off. Your saved clips stay on the TV, so use Delete all on your
+Both turn PicCap back on if CouchClip had turned it off. Your saved clips stay on the TV, so use Delete all on your
 phone first if you do not want them.
 
 ## More
