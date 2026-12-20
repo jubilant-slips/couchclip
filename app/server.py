@@ -48,12 +48,15 @@ LETTERS = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 STALE = 10  # s without a new segment: nothing is being recorded
 MIN_FREE = 200 << 20
 MAX_CLIPS = int(os.environ.get("COUCHCLIP_MAX_MB", "0")) << 20  # 0: depends on the TV, see limit()
+SAME_PRESS = 2  # s in which another press is the same one: one opening of the app was seen to send two
 LOAD_CHECK = 120  # s between checks that the recorder runs and the app is loaded
 PACKAGE_CHECK = 5  # s between looks at whether the package is still the one that runs
 PACKAGE_GONE = 30  # s without a package: not being updated, but removed
 
 lock = threading.Lock()  # guards index
 exporting = threading.Lock()  # one remux at a time, it is heavy for the TV
+pressing = threading.Lock()  # guards last_press: the second press may come during the first
+last_press = {"at": 0, "answer": {"token": None}}
 saving = set()  # tokens of clips being written
 failed = {}  # token -> why it was not saved
 opened = set()  # tokens a phone has opened since the press
@@ -182,6 +185,16 @@ def duration(path):
 
 
 def press():
+    with pressing:
+        token = last_press["answer"]["token"]
+        there = token in saving or token in index  # not when it failed, or was deleted
+        if not there or time.monotonic() - last_press["at"] > SAME_PRESS:
+            last_press["answer"] = new_clip()
+            last_press["at"] = time.monotonic()
+        return last_press["answer"]
+
+
+def new_clip():
     if not recording():
         raise Problem("piccap" if piccap_capturing() else "off")
     snap = run_save("freeze")
