@@ -9,7 +9,7 @@
 #define SERVICE_NAME "org.webosbrew.piccap.service"
 #define SETTINGS_PERSISTENCE_PATH "/media/developer/apps/usr/palm/services/org.webosbrew.piccap.service/config.json"
 #else
-#define SERVICE_NAME "io.github.jubilant-slips.couchclip.service"
+#define SERVICE_NAME "io.github.jubilantslips.couchclip.service"
 // Outside the service's folder, which is replaced on every update.
 #define SETTINGS_PERSISTENCE_PATH "/media/developer/couchclip/config.json"
 #endif

@@ -54,8 +54,7 @@ def contents(engine, version):
     # The TV only takes a version of three numbers, which a release has.
     if re.match(r"\d+\.\d+\.\d+$", version):
         info["version"] = version
-    app, service = info["id"], info["id"] + ".service"
-    assert json.loads(read("capture/services.json"))["id"] == service
+    app, service = info["id"], json.loads(read("capture/services.json"))["id"]
     files = [("applications/%s/appinfo.json" % app, json.dumps(info, indent=2).encode())]
     files += [("applications/%s/%s" % (app, n), read("app/" + n)) for n in APP]
     ours = [(os.path.basename(n), read(n)) for n in SERVICE]

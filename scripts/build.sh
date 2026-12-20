@@ -1,6 +1,6 @@
 #!/bin/sh
 # Cross-build couchclip. Makes in dist/:
-#   io.github.jubilant-slips.couchclip_<version>_all.ipk   what Homebrew Channel installs
+#   io.github.jubilantslips.couchclip_<version>_all.ipk   what Homebrew Channel installs
 #   couchclip-<version>.tar.gz                             the same, with install-tv.sh
 # and for a release also what Homebrew Channel reads, see ipk.py.
 # Run inside docker/Dockerfile, or on a Linux host with the webOS SDK in

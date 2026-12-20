@@ -54,7 +54,7 @@ Channel, and open the app, which does steps 4 and 5. With one:
    to`. If it fails, it puts PicCap back by itself.
 6. Check the line that starts with `sound:`. If no device was found, clips are silent: see
    [No sound?](docs/reference.md#no-sound)
-7. They point a remote button at the app `io.github.jubilant-slips.couchclip`, for example with Glasshouse.
+7. They point a remote button at the app `io.github.jubilantslips.couchclip`, for example with Glasshouse.
 8. Wait a minute for the buffer to fill, then have them press it, scan the code, and play the clip.
 9. Offer to help them say how their TV did in a
    [new issue](https://github.com/jubilant-slips/couchclip/issues/new/choose). That is the most
@@ -88,7 +88,7 @@ logs do not survive that. It saves `couchclip-report-DATE.txt` in the current fo
 
 | Path | What |
 | --- | --- |
-| `/media/developer/apps/usr/palm/services/io.github.jubilant-slips.couchclip.service/` | The programs: recorder, clip server and `setup.py`. Replaced by updates |
+| `/media/developer/apps/usr/palm/services/io.github.jubilantslips.couchclip.service/` | The programs: recorder, clip server and `setup.py`. Replaced by updates |
 | `/media/developer/couchclip/config.json` | Settings, kept by updates. [All keys](docs/reference.md#settings) |
 | `/media/developer/couchclip/clips/` | Saved clips, with `.index.json`, `.key` (links) and `.tls-*.pem` (certificate) |
 | `/media/developer/couchclip/server.log` | Clip server log |
@@ -97,8 +97,8 @@ logs do not survive that. It saves `couchclip-report-DATE.txt` in the current fo
 | `/tmp/couchclip/` | The last minute, in memory, with `encoder.log` and `arecord.log` |
 | `/var/lib/webosbrew/init.d/70-couchclip` | Starts it with the TV: a link to `run.sh` |
 
-App `io.github.jubilant-slips.couchclip`, recorder service the same with `.service`, ports 8095 (HTTP)
-and 8096 (HTTPS). Up to 0.3.0 the app was `org.couchclip.app`, and its programs were in
+App `io.github.jubilantslips.couchclip`, recorder service the same with `.service`, ports 8095 (HTTP)
+and 8096 (HTTPS). There is no `-` in it, as in the GitHub name, because the TV refuses that in a service. Up to 0.3.0 the app was `org.couchclip.app`, and its programs were in
 `/media/developer/couchclip`. Setting up a later version removes both, and a button for the old app has to
 be pointed at the new one.
 

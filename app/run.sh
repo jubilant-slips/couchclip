@@ -2,7 +2,7 @@
 # Keeps the clip server running. The TV runs this at boot, through a link in init.d, and
 # waits for it, so it starts the loop in the background and returns.
 D=/media/developer/couchclip
-S=/media/developer/apps/usr/palm/services/io.github.jubilant-slips.couchclip.service
+S=/media/developer/apps/usr/palm/services/io.github.jubilantslips.couchclip.service
 [ -f "$S/server.py" ] || exit 0
 if [ "${1:-}" != loop ]; then
     pgrep -f "$S/run.sh loop" > /dev/null && exit 0

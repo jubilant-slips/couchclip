@@ -232,8 +232,10 @@ Beta. The standalone package, installed with `lights` on the TV above, captured
 video and UI, fed HyperHDR and saved a clip with sound, in a run of a few minutes.
 After a reboot the lights came on and the save button worked. Installing without
 `lights` recorded and saved a clip, and `remove` turned PicCap back on. A clip from
-an HDMI device worked too. Not tried yet: runs of hours, standby, and installing,
-updating and removing it with Homebrew Channel.
+an HDMI device worked too. Installed by Homebrew Channel and set up on the TV's screen,
+it replaced 0.3.0, recorded with sound and lights and saved a clip, and an update
+started again by itself. Not tried yet: runs of hours, standby, and, as installed that
+way, a restart of the TV and removing it.
 
 With the engine inside PicCap, it worked on an LG OLED65B4AUA, webOS 10.3.2,
 firmware 33.31.75: 720p30 with sound, next to HyperHDR. With made-up

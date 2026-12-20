@@ -26,7 +26,8 @@ import traceback
 import urllib.error
 import urllib.request
 
-ID = "io.github.jubilant-slips.couchclip"
+# No "-" as in our GitHub name: the TV takes none in the name of a service, which has to start with the app's.
+ID = "io.github.jubilantslips.couchclip"
 SERVICE = ID + ".service"
 APPS = "/media/developer/apps/usr/palm/applications/"
 SERVICES = "/media/developer/apps/usr/palm/services/"
@@ -189,8 +190,8 @@ def write_config(lights):
 def piccap_off():
     """PicCap stays installed, with its settings. It only stops, and no longer starts by itself:
     not with the TV, and not when something asks its service for the status."""
-    was_on = piccap_capturing() or piccap_autostart() or os.path.lexists(PICCAP_BOOT)
-    if was_on and not os.path.exists(PICCAP_OFF):
+    took_over = piccap_on() and not os.path.exists(PICCAP_OFF)
+    if took_over:
         with open(PICCAP_OFF, "w") as f:
             json.dump({"boot": os.readlink(PICCAP_BOOT) if os.path.islink(PICCAP_BOOT) else "",
                        "autostart": piccap_autostart()}, f)
@@ -198,6 +199,7 @@ def piccap_off():
     if os.path.lexists(PICCAP_BOOT):
         os.remove(PICCAP_BOOT)
     stop(PICCAP)
+    return took_over
 
 
 def piccap_back():
@@ -235,10 +237,12 @@ def recording_since(start):
         return False
 
 
-def give_up(kind, why):
-    """Leave things as they were: PicCap on if it was, and an earlier clip server too."""
+def give_up(kind, why, took_over=False):
+    """Leave things as they were: PicCap on if it was, or else an earlier CouchClip, which may
+    have had the lights already. Never both: the TV lets only one capture the screen."""
     stop_recorder()
-    piccap_back()
+    if took_over:
+        piccap_back()
     if os.path.exists(HOOK):
         subprocess.run(["sh", HOOK])
     raise Problem(kind, why)
@@ -284,8 +288,7 @@ def start(lights=False):
     if not give_rights():
         give_up("rights", "Homebrew Channel could not give the recorder its rights")
 
-    if lights:
-        piccap_off()
+    took_over = lights and piccap_off()
     began = time.time()
     status, ok = {}, False
     for _ in range(15):
@@ -295,7 +298,8 @@ def start(lights=False):
             break
         time.sleep(1)
     if not ok:
-        give_up("recorder", "the recorder did not start. It said:\n" + json.dumps(status, indent=2))
+        give_up("recorder", "the recorder did not start. It said:\n" + json.dumps(status, indent=2),
+                took_over)
     print("recording; video: %s, UI: %s" % (status.get("videoBackend"), status.get("uiBackend")))
     sound = find_sound(status)
     with open(CONFIG) as f:

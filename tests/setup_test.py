@@ -165,9 +165,13 @@ try:
     assert (info["id"], info["version"]) == (setup.ID, "1.2.3")
     assert json.loads(files[service + "services.json"][1])["id"] == setup.SERVICE
     assert json.loads(files["usr/palm/packages/%s/packageinfo.json" % setup.ID][1])["services"] == [setup.SERVICE]
-    for path in ("app/index.html", "app/run.sh", "tools/tv-report.sh", "capture/src/settings.h"):
+    # What a real TV wants: else it refuses the package, or every call to the service.
+    assert re.match(r"[a-z0-9.]+$", setup.SERVICE) and setup.SERVICE.startswith(setup.ID + "."), setup.SERVICE
+    for path, names in (("app/index.html", [setup.ID, setup.SERVICE]), ("app/run.sh", [setup.SERVICE]),
+                        ("tools/tv-report.sh", [setup.ID, setup.SERVICE]), ("capture/src/settings.h", [setup.SERVICE])):
         with open(path) as f:
-            assert setup.ID in f.read(), path
+            text = f.read()
+        assert all(name in text for name in names), path
 
     # What Homebrew Channel reads before it installs.
     with open("%s/%s.manifest.json" % (T, setup.ID)) as f:
@@ -348,6 +352,13 @@ try:
     script(setup.HOOK, OLD_HOOK)
     unpack(IPK)
     assert setup.state() == {"ready": False, "problem": None, "piccap": False, "old": True}
+    # If that fails, the earlier one has the lights again, and PicCap stays off.
+    refuse = True
+    assert from_app()["error"] == "recorder"
+    assert not setup.piccap_on() and os.path.exists(setup.PICCAP_OFF), "PicCap next to the earlier CouchClip"
+    assert not setup.running(OURS) and not os.path.islink(setup.HOOK) and os.path.isdir(setup.APPS + setup.OLD)
+    os.remove(setup.INSTALL_ERROR)
+    refuse = False
     found = 10 ** 6  # and here it does not know where the sound is
     assert from_app() == {"done": True, "lights": True, "connected": True, "replaced": True, "sound": "missing"}
     assert os.readlink(setup.HOOK) == OURS + "/run.sh" and setup.state()["ready"]
