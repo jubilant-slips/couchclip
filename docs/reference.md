@@ -235,7 +235,9 @@ After a reboot the lights came on and the save button worked. Installing without
 an HDMI device worked too. Installed by Homebrew Channel and set up on the TV's screen,
 it replaced 0.3.0, recorded with sound and lights and saved a clip, and an update
 started again by itself. After a restart of the TV, recording and the lights came back.
-Not tried yet: runs of hours, standby, and removing it with Homebrew Channel.
+The request that Homebrew Channel uses to remove an app left only the clips and settings, and
+turned PicCap back on. 0.4.0 was then installed from Homebrew Channel's own list. Not tried
+yet: runs of hours, and standby.
 
 With the engine inside PicCap, it worked on an LG OLED65B4AUA, webOS 10.3.2,
 firmware 33.31.75: 720p30 with sound, next to HyperHDR. With made-up
