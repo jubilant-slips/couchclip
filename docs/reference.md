@@ -37,14 +37,16 @@ example with [Glasshouse](https://github.com/rorygallagher2024/glasshouse)
 (Remote, then the button, then CouchClip).
 
 Pressing the button saves the last minute and shows a small card with a QR code
-in the top right corner. The buffer is held before the card is drawn, so the card
-is not in the clip.
+in the top right corner. The line under the code runs out in 20 seconds, and then
+the card goes. The buffer is held before the card is drawn, so the card is not in the
+clip.
 
 - **With a phone:** scan the code. The card closes, and the phone shows the last 15
   seconds, which can be changed to 30 seconds or the whole minute and shared or
   downloaded.
 - **Without one:** the clip is saved anyway. OK, or any other button, puts the card
-  away, and it goes by itself after 15 seconds.
+  away, and it goes by itself when the line has run out. "Saved for later" then says
+  that the clip is there.
 
 The phone page also lists the earlier clips, to watch, download or delete one, or
 to delete all of them. Add it to the home screen to open it without a code.

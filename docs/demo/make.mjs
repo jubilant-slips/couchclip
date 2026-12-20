@@ -132,12 +132,17 @@ async function demo() {
   await t.run(`document.body.classList.add('pressed'); say(2, 'Press a button on the remote'); 1`);
   await sleep(250);
   await t.run(`$('#card').src = ${JSON.stringify(pathToFileURL(join(REPO, 'app/index.html')).href)}; $('#card').hidden = false; 1`);
-  await t.until(`$('#card').contentDocument.querySelector('#title').textContent === 'Saved'`);
+  await t.until(`$('#card').contentDocument.body.classList.contains('scan')`);
   await sleep(1500);
   await t.run(`$('#scan').innerHTML = $('#card').contentDocument.querySelector('#code').outerHTML; document.body.classList.remove('nophone'); say(3, 'Scan the code'); 1`);
   await sleep(1700);
-  const token = JSON.parse(docker('exec', BOX, 'python3', '-c',
-    'import json; d = json.load(open("/tmp/clips/.index.json")); print(json.dumps(max(d, key=lambda k: d[k]["saved"])))'));
+  // The card does not say when the clip is saved, so look for one that serve.sh did not make.
+  let token;
+  for (let i = 0; !token; i++) {
+    token = JSON.parse(docker('exec', BOX, 'python3', '-c',
+      'import json; d = json.load(open("/tmp/clips/.index.json")); print(json.dumps(next((k for k in d if "-old-" not in d[k]["file"]), None)))'));
+    if (i > 50) throw new Error('the clip was not saved');
+  }
   await t.run(`$('#page').src = 'https://127.0.0.1:8096/C/${token}'; 1`);
   await t.until(`$('share').textContent.startsWith('Share') && !$('share').hidden && $('video').readyState > 0`, t.inPhone);
   await t.run(`document.body.classList.add('page'); say(4, 'Pick how much to keep'); 1`);

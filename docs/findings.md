@@ -155,3 +155,18 @@ Measured on the TV, with the recorder, sound and lights running. The first two r
 - On a computer, `ts2mp4.py` was not slower than `ffmpeg -c copy` (0.13 s and 0.12 s), so another
   language would not make saving faster.
 - Not measured: the memory of the preloaded app, and why `gst-launch` needs 60% of a core.
+
+## Update 2026-12-19: the countdown on the card
+
+What a moving countdown on the card costs, with the recorder, sound and lights running. One press
+each, so small differences mean little. The busy figures are for all four cores.
+
+| Countdown | Captured before | While the card is up | Busy before, and with the card |
+| --- | --- | --- | --- |
+| Ring, moving on every frame | 30 fps | 25.6 to 30 fps | 66%, 93% |
+| Ring, once a second | 30 fps | 26.3 to 30 fps, at the rate again after the save | 62 to 65%, 67 to 71% |
+| Line, one pixel at a time (12 a second) | 25 fps, the video's own rate | 24 to 25 fps | 51%, 61% |
+
+- The card has the line: a ring is about 1,080 pixels around, so once a second it visibly jumps.
+- In the recorded picture the line never moved more than 2 of 720p's pixels at once.
+- The line was not measured with a 30 fps video.
