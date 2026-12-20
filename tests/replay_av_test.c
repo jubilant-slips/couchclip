@@ -38,6 +38,12 @@ int main(int argc, char** argv)
         (int)(from - built), built, to);
     cfg.pipeline = real ? "" : pipeline;
 
+    // Start halfway between two flashes. FAKE_GAP counts from here, and a sound device that
+    // comes back during a beep cuts its start off, which looks like sound that is late.
+    while (getticks_us() % 2000000 / 10000 != 100) {
+        usleep(1000);
+    }
+
     char t0[32];
     const uint64_t start = getticks_us();
     snprintf(t0, sizeof(t0), "%.6f", start / 1e6);
