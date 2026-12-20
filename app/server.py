@@ -65,9 +65,10 @@ class Problem(Exception):
 def load_index():
     try:
         with open(INDEX) as f:
-            return json.load(f)
+            found = json.load(f)
     except (OSError, ValueError):
         return {}
+    return found if isinstance(found, dict) else {}
 
 
 def store_index():
@@ -216,6 +217,25 @@ def sound_of(path):
     return "aac" if b"mp4a" in head else "ac-3" if b"ac-3" in head else None
 
 
+def whole(path):
+    """Whether all of a clip is there. A power cut can leave an empty file, or part of one."""
+    try:
+        with open(path, "rb") as f:
+            size, at, kinds = os.fstat(f.fileno()).st_size, 0, set()
+            while at < size:
+                f.seek(at)
+                length, kind = struct.unpack(">I4s", f.read(8))
+                if length == 1:  # the real length follows
+                    length = struct.unpack(">Q", f.read(8))[0]
+                if length < 8:
+                    return False
+                kinds.add(kind)
+                at += length
+    except (OSError, struct.error):
+        return False
+    return at == size and {b"ftyp", b"moov", b"mdat"} <= kinds
+
+
 def entry_of(path):
     s = os.stat(path)
     return {"file": os.path.basename(path), "saved": int(s.st_mtime),
@@ -223,8 +243,16 @@ def entry_of(path):
 
 
 def check_index():
-    """Match the index to the files: some may have come or gone without this server."""
-    there = {e.name for e in os.scandir(CLIPS) if re.match(r"replay-.*\.mp4$", e.name)}
+    """Match the index to the files: some may have come or gone without this server.
+
+    A damaged clip is not listed. Its file stays until make_room() gets to it."""
+    there = set()
+    for e in os.scandir(CLIPS):
+        if re.match(r"replay-.*\.mp4$", e.name):
+            if whole(e.path):
+                there.add(e.name)
+            else:
+                print("damaged, not listed: %s" % e.name, flush=True)
     for token in [t for t, c in index.items() if c["file"] not in there]:
         del index[token]
     for c in index.values():
@@ -237,11 +265,21 @@ def check_index():
 
 def library_key():
     """The part of the link to all clips that cannot be guessed."""
-    if not os.path.exists(KEY):
-        with open(os.open(KEY, os.O_WRONLY | os.O_CREAT, 0o600), "w") as f:
-            f.write(secrets.token_urlsafe(12))
-    with open(KEY) as f:
-        return f.read().strip()
+    try:
+        with open(KEY) as f:
+            found = f.read().strip()
+    except (OSError, ValueError):
+        found = ""
+    if re.fullmatch(r"[\w-]{16,}", found, re.ASCII):
+        return found
+    # There is none, or a power cut left it empty: that would open the list to anyone.
+    made = secrets.token_urlsafe(12)
+    with open(os.open(KEY + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(made)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(KEY + ".new", KEY)
+    return made
 
 
 def remove(name):

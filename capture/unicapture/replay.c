@@ -10,6 +10,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <libyuv.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <stdio.h>
@@ -28,6 +29,8 @@
 #endif
 
 #define REPLAY_ENCODER_RETRY_US 2000000
+#define REPLAY_ENCODER_STALL_US 10000000 // longer than it takes to start
+#define REPLAY_ENCODER_STOP_US 500000 // to take the last picture when the recording stops
 #define REPLAY_STATS_INTERVAL_US 10000000
 #define REPLAY_MAX_CATCHUP_FRAMES 5
 
@@ -240,7 +243,20 @@ static int exit_code(int status)
     return WIFSIGNALED(status) ? 128 + WTERMSIG(status) : WEXITSTATUS(status);
 }
 
-// Returns how the encoder ended, or -1 if there was none.
+// Waits up to this many tenths of a second. Returns whether the encoder ended.
+static bool encoder_ended(replay_state_t* this, int tenths, int* status)
+{
+    for (int i = 0; i < tenths; i++) {
+        if (waitpid(this->encoder_pid, status, WNOHANG) == this->encoder_pid) {
+            return true;
+        }
+        usleep(100000);
+    }
+    return false;
+}
+
+// Returns how the encoder ended, or -1 if there was none or it cannot be ended.
+// Never waits for it without a limit: the service stops when this thread does.
 static int encoder_close(replay_state_t* this)
 {
     int status = 0;
@@ -255,17 +271,20 @@ static int encoder_close(replay_state_t* this)
     if (this->encoder_pid > 0) {
         // Closing stdin sends EOS through the pipeline; give it a moment to
         // finalize the current segment before forcing it down.
-        for (int i = 0; i < 20; i++) {
-            if (waitpid(this->encoder_pid, &status, WNOHANG) == this->encoder_pid) {
-                this->encoder_pid = -1;
-                return exit_code(status);
-            }
-            usleep(100000);
+        bool ended = encoder_ended(this, 20, &status);
+        if (!ended) {
+            kill(this->encoder_pid, SIGTERM);
+            ended = encoder_ended(this, 10, &status);
         }
-        kill(this->encoder_pid, SIGTERM);
-        waitpid(this->encoder_pid, &status, 0);
+        if (!ended) {
+            kill(this->encoder_pid, SIGKILL);
+            ended = encoder_ended(this, 10, &status);
+        }
+        if (!ended) {
+            WARN("replay: encoder (pid %d) does not end, leaving it", (int)this->encoder_pid);
+        }
         this->encoder_pid = -1;
-        return exit_code(status);
+        return ended ? exit_code(status) : -1;
     }
     return -1;
 }
@@ -281,6 +300,8 @@ static int encoder_open(replay_state_t* this)
     // A picture is 1.4 MB. Through the usual 64 kB it takes some 20 rounds of waking
     // the encoder and waiting for it. Without the larger pipe it still works.
     fcntl(fds[1], F_SETPIPE_SZ, 1 << 20);
+    // Only our end: an encoder that stops reading must not hold this thread.
+    fcntl(fds[1], F_SETFL, fcntl(fds[1], F_GETFL) | O_NONBLOCK);
     if (this->audio != NULL && pipe2(audio_fds, O_CLOEXEC) != 0) {
         ERR("replay: audio pipe failed: %s", strerror(errno));
         close(fds[0]);
@@ -346,18 +367,32 @@ static int encoder_open(replay_state_t* this)
     return 0;
 }
 
-static int write_all(int fd, const uint8_t* buf, size_t len)
+// Sends one picture. Fails when the encoder is gone, or takes nothing for too long:
+// ETIMEDOUT, or ECANCELED when the recording is stopping anyway.
+static int write_picture(replay_state_t* this, const uint8_t* buf, size_t len)
 {
+    uint64_t progress = getticks_us();
     while (len > 0) {
-        ssize_t n = write(fd, buf, len);
-        if (n < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
+        ssize_t n = write(this->encoder_fd, buf, len);
+        if (n > 0) {
+            buf += n;
+            len -= (size_t)n;
+            progress = getticks_us();
+            continue;
+        }
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0 && errno != EAGAIN) {
             return -1;
         }
-        buf += n;
-        len -= (size_t)n;
+        const bool stopping = !__atomic_load_n(&this->running, __ATOMIC_RELAXED);
+        if (getticks_us() - progress > (stopping ? REPLAY_ENCODER_STOP_US : REPLAY_ENCODER_STALL_US)) {
+            errno = stopping ? ECANCELED : ETIMEDOUT;
+            return -1;
+        }
+        struct pollfd p = { .fd = this->encoder_fd, .events = POLLOUT };
+        poll(&p, 1, 100);
     }
     return 0;
 }
@@ -416,7 +451,7 @@ static void* replay_run(void* data)
     uint64_t last_prune = 0;
     uint64_t stat_composed = 0, stat_written = 0, stat_dups = 0, stat_compose_us = 0;
 
-    while (this->running) {
+    while (__atomic_load_n(&this->running, __ATOMIC_RELAXED)) {
         uint64_t now = getticks_us();
 
         if (this->encoder_fd < 0 && now >= this->encoder_next_try) {
@@ -506,10 +541,13 @@ static void* replay_run(void* data)
             }
             int n = 0;
             while (written < due && n < REPLAY_MAX_CATCHUP_FRAMES) {
-                if (write_all(this->encoder_fd, this->out_i420, this->nv12_size) != 0) {
-                    const char* why = strerror(errno);
+                if (write_picture(this, this->out_i420, this->nv12_size) != 0) {
+                    if (errno == ECANCELED) {
+                        break; // closed below, when the loop ends
+                    }
+                    const char* why = errno == ETIMEDOUT ? "it takes no more pictures" : strerror(errno);
                     const int code = encoder_close(this);
-                    WARN("replay: encoder pipe closed (%s), exit status %d, restarting", why, code);
+                    WARN("replay: encoder failed (%s), exit status %d, restarting", why, code);
                     __atomic_store_n(&this->encoder_exit, code, __ATOMIC_RELAXED);
                     __atomic_fetch_add(&this->encoder_restarts, 1, __ATOMIC_RELAXED);
                     this->encoder_next_try = getticks_us() + REPLAY_ENCODER_RETRY_US;
@@ -670,7 +708,7 @@ void replay_stop(replay_state_t* this)
     }
     if (this->running) {
         pthread_mutex_lock(&this->lock);
-        this->running = false;
+        __atomic_store_n(&this->running, false, __ATOMIC_RELAXED);
         pthread_cond_signal(&this->cond);
         pthread_mutex_unlock(&this->lock);
         pthread_join(this->thread, NULL);
