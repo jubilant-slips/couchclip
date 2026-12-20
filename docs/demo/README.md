@@ -1,9 +1,11 @@
 # The pictures in the README
 
-`docs/media/` now has a stand-in: the real card, phone page and clip server, with a drawn match
-on a drawn TV. A recording of a real TV is better, see below.
+`docs/media/demo.webp` shows the real card, phone page and clip server. The phone is a screen
+recording of Safari in the iPhone simulator. The TV is drawn, and shows Big Buck Bunny. A recording
+of a real TV is better, see below.
 
-To make the stand-in again, with Google Chrome and Docker, and nothing else on ports 8095 and 8096:
+`make.mjs` makes `phone.png`, and an older `demo.webp` with a drawn match, phone and chat. It writes
+over both. It needs Google Chrome and Docker, and nothing else on ports 8095 and 8096:
 
 ```sh
 docker build -t couchclip-hosttest tests
