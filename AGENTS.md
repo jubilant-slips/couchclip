@@ -18,7 +18,8 @@ and measurements in [docs/findings.md](docs/findings.md).
   them loses the video.
 - **Do not root a TV for them.** Point them to <https://www.webosbrew.org/rooting/>. It can go
   wrong, and it is their decision.
-- **Do not guess the sound device.** Some are microphones. See [Sound](docs/reference.md#sound).
+- **Do not guess the sound device.** Some are microphones, and opening a wrong one can crash the TV.
+  The recorder finds it by itself. See [Sound](docs/reference.md#sound).
 - **Reports become public.** Show the person what is in one before it goes into an issue, and let
   them post it or say that you may. Never post `config.json`, `clips/.key`, `clips/.tls-*.pem` or
   raw TV logs: only the report has private values taken out.
@@ -48,7 +49,8 @@ and measurements in [docs/findings.md](docs/findings.md).
 
    It worked if it ends with `clip server running`. With lights it also prints `lights: connected
    to`. If it fails, it puts PicCap back by itself.
-6. Offer to turn on [sound](docs/reference.md#sound). Clips are silent without it.
+6. Check the line that starts with `sound:`. If no device was found, clips are silent: see
+   [No sound?](docs/reference.md#no-sound)
 7. They point a remote button at the app `org.couchclip.app`, for example with Glasshouse.
 8. Wait a minute for the buffer to fill, then have them press it, scan the code, and play the clip.
 9. Offer to help them say how their TV did in a
@@ -70,7 +72,7 @@ logs do not survive that. It saves `couchclip-report-DATE.txt` in the current fo
 | Card: "The clip was not saved" (`failed`) | Joining or converting the clip failed | `Last failed save` and the clip server log |
 | `elevated` is false, or no `videoBackend` | Homebrew Channel did not give the recorder its rights | Install again. Update Homebrew Channel if that does not help |
 | No picture but the menus are there, or the reverse | One of the two capture libraries does not work on this model | Report it: this is per model |
-| Clip without sound | Sound is off, the device is wrong, or something else has it | `replay-audio`, then the sound recorder log. Bluetooth may hold the device |
+| Clip without sound | Nothing was playing, the TV's device is not known, or another program has it | `soundDevice` and `soundHeard` in the report, then the sound recorder log. An older `replay-audio` or `replay-audio-device` in the settings still counts |
 | Silent only in Chrome | The TV has no `libavcodec.so.59`, so the sound is AC-3 | Nothing to fix. It plays in VLC |
 | Phone cannot open the link | Other network, guest Wi-Fi, or a new TV address | Same Wi-Fi, and a fixed address in the router |
 | The certificate warning is back | The TV's address changed, or about two years passed | Accept it again. Give the TV a fixed address |

@@ -88,6 +88,7 @@ needs() {
 
     aac=$(library libavcodec.so.59)
     line "AAC sound" "${aac:-no, sound would be AC-3}"
+    line "TV sound" "$(sound_device)"
     line "openssl (Share)" "$(yes_no command -v openssl)"
     piccap="not installed"
     [ ! -d "$PICCAP" ] || piccap=off
@@ -100,6 +101,14 @@ needs() {
         piccap="running, but does not capture by itself"
     fi
     line PicCap "$piccap"
+}
+
+# The device that the recorder would try first: the rule of capture/unicapture/sound_device.c.
+sound_device() {
+    awk '{l = tolower($0)} !/^00-/ || !/: capture / || l ~ /mic|farfield|voice|kws|wov|pdm|feedback/ {next}
+        /^00-13:/ {mix = 1} /^00-12:/ && l ~ /dsnoop/ {dsnoop = 1}
+        END {print mix ? "hw:0,13" : dsnoop ? "hw:0,12" : "no known device, clips would be silent"}' \
+        "$R/proc/asound/pcm" 2> /dev/null || echo unknown
 }
 
 hardware() {

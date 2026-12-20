@@ -13,6 +13,7 @@
  */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define REPLAY_AUDIO_RATE 48000
@@ -23,12 +24,18 @@ typedef struct _replay_audio replay_audio_t;
 #ifdef __cplusplus
 extern "C" {
 #endif
+// device is an ALSA capture device, or "auto" to find the one with the TV's sound:
+// it has to run at the right speed, and while it only gives silence others are tried.
 // delay_ms > 0 makes the sound later in the clip. With aac the pipe gets ADTS AAC
 // instead of PCM. Returns NULL on failure.
 replay_audio_t* replay_audio_start(const char* device, int delay_ms, bool aac, const char* log_dir);
 void replay_audio_stop(replay_audio_t* audio);
 // The device does not work now, and silence is recorded.
 bool replay_audio_lost(replay_audio_t* audio);
+// Something other than silence came from the device since it was opened.
+bool replay_audio_heard(replay_audio_t* audio);
+// The device in use; empty while none was found.
+void replay_audio_device(replay_audio_t* audio, char* out, size_t out_size);
 
 // Gives the thread the write end of a new encoder's audio pipe (it takes
 // ownership). Nothing is written until the epoch is set.

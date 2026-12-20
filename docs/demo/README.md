@@ -19,7 +19,7 @@ node docs/demo/make.mjs
 Foundation" under the picture). Not a film, a show or a match. Pick a moment with an obvious
 punchline in the last 15 seconds.
 
-**Before you start.** Turn sound on, let it record for a minute, and delete clips you do not want
+**Before you start.** Let it record for a minute, and delete clips you do not want
 to be seen, because the phone page lists them. On the phone, turn on Do Not Disturb, and go past
 the certificate warning once, so that Share takes one tap.
 

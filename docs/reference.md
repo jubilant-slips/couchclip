@@ -143,7 +143,36 @@ ssh -o PasswordAuthentication=no root@TV_ADDRESS echo ok
 
 ## Sound
 
-Off by default. On an LG B4, this turns it on. Then restart the TV:
+On by default, as 48 kHz stereo AAC. Which device carries the TV's sound differs between models, so
+the recorder looks for it (`unicapture/replay_audio.c`):
+
+1. `hw:0,13`, then `hw:0,12` if the TV names it "dsnoop". Those were seen to carry the sound on
+   [several models](findings.md#sound-on-other-models). Nothing else is opened: some devices are
+   microphones, and opening a wrong one has crashed a TV.
+2. It has to run at the right speed for 2.5 seconds. Some give sound twice as fast, or a trickle.
+3. While it only gives silence, the next one is tried, after 30 seconds and then less and less often.
+
+If none works, clips are silent and the video is not affected. The same goes while another program
+has the device, for example one that copies the TV's sound to a USB DAC.
+
+### No sound?
+
+The phone page says so when a clip has only silence. That is right if nothing was playing.
+Otherwise run `./install-tv.sh TV_ADDRESS report` and look at:
+
+- `soundDevice`: the device in use. `null` means that none was found.
+- `soundHeard`: whether more than silence came from it.
+- `## Sound devices`: what the TV has.
+  [Add the report to an issue](https://github.com/jubilant-slips/couchclip/issues/new/choose), so
+  that your model can work by itself.
+
+If you know the right device, set `replay-audio-device`, for example to `hw:0,10`, and it is used
+without these checks. Do not try one that is called Mic, FARFIELD, WoV, PDM or Feedback, and listen
+to a first clip before you share any.
+
+### Turn it off
+
+Then restart the TV:
 
 ```sh
 ssh root@TV_ADDRESS python3 - <<'EOF'
@@ -151,26 +180,19 @@ import json
 path = "/media/developer/couchclip/config.json"
 with open(path) as f:
     config = json.load(f)
-config["replay-audio"] = True
+config["replay-audio"] = False
 with open(path, "w") as f:
     json.dump(config, f, indent=2)
 EOF
 ```
 
-On another model, first find out which device carries the TV's sound, and set
-`replay-audio-device` as well. `install-tv.sh TV_ADDRESS report` lists the devices. Some
-are microphones, so listen to a first clip before you share any.
+### Other sound settings
 
-`"replay-audio": true` records the TV's sound as 48 kHz stereo
-AAC. The TV's GStreamer has no AAC encoder, so the engine uses the TV's
+The TV's GStreamer has no AAC encoder, so the engine uses the TV's
 `libavcodec.so.59` (`unicapture/replay_aac.c`). A TV without that version, or
-`"replay-audio-codec": "ac3"`, records AC-3 instead, which Chrome does not play.
-`replay-audio-device` is the ALSA
-capture device, default `hw:0,10`, which carries the TV's sound on the B4. Other
-models differ, and some capture devices are microphones, so check before turning
-it on. `replay-audio-delay-ms` (default 0) moves the sound later, or earlier if
-negative. The device takes one user at a time, so it may conflict with Bluetooth
-audio; the clip has silence while it is unavailable.
+`"replay-audio-codec": "ac3"`, records AC-3 instead, which Chrome does not play. The phone page
+cannot tell whether an AC-3 clip is silent.
+`replay-audio-delay-ms` (default 0) moves the sound later, or earlier if negative.
 
 If the encoder has to restart, the buffer starts over.
 

@@ -243,6 +243,19 @@ def give_up(why):
     sys.exit(why)
 
 
+def print_sound(status):
+    """Finding the sound device takes a few seconds. Not finding it is no reason to stop."""
+    for _ in range(10):
+        replay = status.get("replay") or {}
+        if not replay.get("sound"):
+            return print("sound: off")
+        if replay.get("soundDevice"):
+            return print("sound: from %s" % replay["soundDevice"])
+        time.sleep(1)
+        status = engine_status()
+    print("sound: no device found that is known to carry this TV's sound, so clips are silent for now")
+
+
 def install(lights=False):
     check_tv(lights)
     info = json.load(open(HERE + "/appinfo.json"))
@@ -278,6 +291,7 @@ def install(lights=False):
     if not ok:
         give_up("the recorder did not start. It said:\n" + json.dumps(status, indent=2))
     print("recording; video: %s, UI: %s" % (status.get("videoBackend"), status.get("uiBackend")))
+    print_sound(status)
     with open(CONFIG) as f:
         server = json.load(f).get("address")
     if server:  # also without "lights": the settings may be from an earlier install

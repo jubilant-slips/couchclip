@@ -68,11 +68,6 @@ Pick one:
 Point a button of your remote at the **CouchClip** app, for example with
 [Glasshouse](https://github.com/rorygallagher2024/glasshouse).
 
-### 4. Turn on sound
-
-Clips are silent until you turn sound on, because the right sound device differs between models, and on some TVs the
-wrong one is a microphone. On the LG B4 the default is right. [How to turn it on](docs/reference.md#sound)
-
 ## Using it
 
 **Press the button** when something good happened. A small card with a QR code comes up in the corner, and the last
@@ -128,7 +123,7 @@ same as posting it in public.
 | **The TV is out of space** | Delete clips on your phone, or remove an app |
 | **CouchClip is not running** | Restart the TV |
 | **Cannot reach the TV** | Is the TV on, and your phone on the same Wi-Fi? |
-| There is no sound | [Turn it on](docs/reference.md#sound) |
+| There is no sound | CouchClip may not know your model's sound yet. [What to do](docs/reference.md#no-sound) |
 
 Still stuck? Make a report **before you restart the TV**, because some logs do not survive that:
 

@@ -3,6 +3,7 @@
 import gzip
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -55,6 +56,13 @@ try:
     gst()
     write(T + "/var/run/nyx/device_info.json", '{\n  "product_id": "OLED65B4AUA",\n  "serial_number": "SERIAL123",\n'
           '  "wifi_addr": "a4:36:c7:01:02:03",\n  "board_type": "K24_ATSC"\n}\n')
+    pcm = "00-10: MARS PCM : MARS PCM : capture 1\n00-12: MARS DSNOOP : MARS DSNOOP : capture 1\n"
+    for more, device in (("00-13: MARS CAPTURE_TEST : MARS CAPTURE_TEST : capture 1\n", "hw:0,13"), ("", "hw:0,12"),
+                         ("00-13: Mic Capture : Mic Capture : capture 1\n", "hw:0,12")):
+        write(T + "/proc/asound/pcm", pcm + more)
+        assert re.search("TV sound:? +" + device, run("check")), run("check")
+    write(T + "/proc/asound/pcm", "01-00: MARS2 FARFIELD : MARS PCM : capture 1\n")
+    assert "no known device" in run("check"), run("check")
     write(T + "/var/run/nyx/os_info.json", '{\n  "core_os_release": "10.3.2-33",\n'
           '  "webos_manufacturing_version": "33.31.75"\n}\n')
     write(SERVICES + "org.webosbrew.hbchannel.service/elevate-service", "")

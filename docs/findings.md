@@ -102,10 +102,31 @@ it, PicCap's files are untouched, and PicCap is restarted at the end.
 - `hw:0,10` is the digital output mix (S16_LE, 48 kHz, stereo). One client at a
   time; `btaudiosrc` names the same device, so Bluetooth output may compete.
 - `hw:0,12` gives the same sound and can be read at the same time as `hw:0,10`.
+- `hw:0,13` (`MARS CAPTURE_TEST`) carries it too. Read for 5 seconds next to `hw:0,12`, while the
+  recorder had `hw:0,10` and YouTube played: both gave 240000 frames at the same level, with a
+  correlation of 1.000 (20 December 2026).
+- Installed with the device on `auto`, the recorder chose `0,13` within a few seconds. A clip saved a
+  minute later had 57.9 s of video and of sound, at 30 fps and without encoder restarts. Packets of
+  silence are 6 to 23 bytes there, and of sound over 300, which is how a silent clip is recognised.
 - `hw:1,0` ("FARFIELD") looks like the microphone. Do not use it.
 - The stream needs `snd_pcm_start()`; `snd_pcm_wait()` does not start it.
 - GStreamer has no AAC encoder element, but `libavcodec.so.59` does: about 15%
   of a core at 160 kbps.
+
+### Sound on other models
+
+What others found, read on 20 December 2026. Not tried with CouchClip:
+
+| TV | Device | Source |
+| --- | --- | --- |
+| OLED C6 (o26, webOS 26) | `hw:0,13`, also for HDMI and when muted. `0,10` and `0,12` are static when read as stereo, and opening `hw:1,1` (SpeakerFeedback) crashed the TV | [lgtv_research](https://github.com/shanewastaken/lgtv_research) |
+| OLED B6 (k26, webOS 26) | `hw:0,13` | [WEBOS-USB-AUDIO, issue 5](https://github.com/ohmybahgosh/WEBOS-USB-AUDIO/issues/5) |
+| 43UR8050 (k8lpn, webOS 25) | `hw:0,13` | [webos-usb-dac-audio](https://github.com/Quadry92/webos-usb-dac-audio) |
+| A Realtek TV, model not given | `hw:0,13` | [webos-audiostream-remote](https://github.com/nickvsnetworking/webos-audiostream-remote) |
+| OLED C1 (o20n, webOS 6) | `hw:0,12`, named "Capture for dsnoop" | [webos-usb-dac-audio](https://github.com/Quadry92/webos-usb-dac-audio) |
+
+WEBOS-USB-AUDIO also found devices that run at twice the speed, or only give a trickle, while the TV
+does not use them itself. Its idea to check the speed is used here.
 
 ### Not tested yet
 

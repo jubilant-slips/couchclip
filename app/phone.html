@@ -30,7 +30,8 @@ video{display:block;width:100%;aspect-ratio:16/9;margin:16px 0 12px;border-radiu
 #how p,#how summary{margin-bottom:8px}
 #how summary{cursor:pointer;min-height:44px;padding-top:12px;margin:0}
 #how a:not(.big){color:inherit}
-#note{margin-top:12px}
+#note,#silent{margin-top:12px}
+#silent a{color:inherit}
 #recent{margin-top:32px}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:8px}
 #list{list-style:none;padding:0}
@@ -75,6 +76,7 @@ video{display:block;width:100%;aspect-ratio:16/9;margin:16px 0 12px;border-radiu
   <a id="save" class="big">Download</a>
   <p id="cannot" class="soft" style="margin-top:12px" hidden>This browser cannot share files. Open this page in Safari or Chrome to share, or download the clip.</p>
   <p id="note" class="soft" hidden>This browser may play the clip without sound. Download it and open it in VLC to hear it.</p>
+  <p id="silent" class="soft" hidden>No sound was picked up for this clip. If the TV was playing something you could hear, CouchClip may not know your TV's sound yet. <a href="https://github.com/jubilant-slips/couchclip/blob/main/docs/reference.md#no-sound" target="_blank" rel="noopener">What to do</a></p>
 </main>
 <section id="recent" hidden>
   <div class="head"><h2>Recent clips</h2><span id="used" class="soft"></span></div>
@@ -139,6 +141,7 @@ function open(clip, scroll) {
   wantedLength = null;
   say(when(clip), 'Saved on the TV');
   $('note').hidden = clip.sound !== 'ac-3' || !!$('video').canPlayType('audio/mp4; codecs="ac-3"');
+  $('silent').hidden = !clip.silent;
   $('clip').hidden = false;
   choose(clip, seconds);
   drawList();

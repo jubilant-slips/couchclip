@@ -29,7 +29,7 @@ typedef struct _replay_config {
     const char* dir; // segment directory, e.g. /tmp/couchclip
     const char* encoder_opts; // extra rvenc properties, may be empty
     const char* pipeline; // full gst-launch pipeline override, may be empty
-    const char* audio_device; // ALSA capture device, e.g. hw:0,10; NULL or empty = no sound
+    const char* audio_device; // ALSA capture device, e.g. hw:0,13, or "auto"; NULL or empty = no sound
     bool audio_aac; // AAC sound where the TV can encode it, else AC-3
     int audio_delay_ms; // moves the sound later (> 0) or earlier (< 0) in the clip
 } replay_config_t;
@@ -43,6 +43,8 @@ typedef struct _replay_status {
     int last_exit; // how it did the last time: exit status, 128 + signal, or -1 for never
     const char* sound; // "aac", "ac3", or NULL for none
     bool sound_lost; // the sound device does not work now: silence is recorded
+    char sound_device[64]; // in use; empty for none
+    bool sound_heard; // more than silence came from it
 } replay_status_t;
 
 #ifdef __cplusplus

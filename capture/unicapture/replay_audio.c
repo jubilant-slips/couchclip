@@ -2,6 +2,7 @@
 #include "replay_audio.h"
 #include "log.h"
 #include "replay_aac.h"
+#include "sound_device.h"
 #include "utils.h"
 
 #include <errno.h>
@@ -35,9 +36,21 @@
 #define RECORDER_RETRY_US 5000000
 #define AAC_BITRATE 160000
 
+// Finding the device ("auto").
+#ifndef PCM_LIST
+#define PCM_LIST "/proc/asound/pcm"
+#endif
+#define SPEED_US 2500000 // how long to count for its speed
+#ifndef QUIET_US
+#define QUIET_US 30000000 // nothing but silence for this long: try the next
+#endif
+#define QUIET_MAX_US 600000000 // the wait doubles up to this while nothing plays
+#define QUIET_LEVEL 16 // of 32768
+
 struct _replay_audio {
     char device[64];
     char log_path[512];
+    bool automatic; // find the device
     int64_t delay_frames;
     bool use_aac;
 
@@ -55,6 +68,16 @@ struct _replay_audio {
     int in_fd;
     uint64_t recorder_next_try;
     bool recorder_failed;
+    bool heard; // more than silence since the device was opened
+    int found; // the device in use when finding it, or -1; the status reads it
+    int choices[SOUND_DEVICES_MAX];
+    int choice, choice_count;
+    bool proven; // it runs at the right speed
+    int wrong_speed; // checks in a row that failed
+    uint64_t speed_since, quiet_since, quiet_wait;
+    int64_t speed_frames; // what came since speed_since
+    int speed_waiting; // what waited in the pipe then
+    int named; // the last device that the log named
     replay_aac_t* aac; // a new one for every run
     int16_t aac_pcm[REPLAY_AAC_FRAMES * REPLAY_AUDIO_CHANNELS]; // not yet encoded
     size_t aac_held; // bytes of it
@@ -118,6 +141,126 @@ static void recorder_close(replay_audio_t* this)
         waitpid(this->recorder_pid, NULL, 0);
         this->recorder_pid = -1;
     }
+}
+
+// Sets the device to open next. Returns false when this TV lists none that is known.
+static bool choose_device(replay_audio_t* this)
+{
+    if (this->choice >= this->choice_count) {
+        this->choice = 0;
+        this->choice_count = sound_devices_find(PCM_LIST, this->choices);
+    }
+    if (this->choice_count == 0) {
+        if (!this->recorder_failed) {
+            WARN("replay audio: no device that is known to carry the TV's sound; recording silence");
+            __atomic_store_n(&this->recorder_failed, true, __ATOMIC_RELAXED);
+        }
+        return false;
+    }
+    // plughw converts where the device has another format.
+    snprintf(this->device, sizeof(this->device), "plughw:0,%d", this->choices[this->choice]);
+    return true;
+}
+
+// Goes on to the next device: at once, or after a pause when none of them worked.
+static void next_device(replay_audio_t* this, bool failed)
+{
+    recorder_close(this);
+    __atomic_store_n(&this->found, -1, __ATOMIC_RELAXED);
+    if (failed) {
+        __atomic_store_n(&this->recorder_failed, true, __ATOMIC_RELAXED);
+    }
+    this->choice++;
+    const bool pause = failed && this->choice >= this->choice_count;
+    this->recorder_next_try = getticks_us() + (pause ? RECORDER_RETRY_US : 0);
+}
+
+static void device_opened(replay_audio_t* this)
+{
+    const uint64_t now = getticks_us();
+    __atomic_store_n(&this->heard, false, __ATOMIC_RELAXED);
+    this->proven = !this->automatic;
+    this->wrong_speed = 0;
+    this->speed_since = now;
+    this->speed_frames = 0;
+    this->speed_waiting = 0;
+    this->quiet_since = now;
+}
+
+// Some devices run at twice the speed, or give a trickle, while the TV does not use
+// them itself. Returns false when this one has to go.
+static bool speed_fits(replay_audio_t* this, uint64_t now)
+{
+    const uint64_t elapsed = now - this->speed_since;
+    if (elapsed < SPEED_US) {
+        return true;
+    }
+    int waiting = 0;
+    ioctl(this->in_fd, FIONREAD, &waiting);
+    const int64_t frames = this->speed_frames + (waiting - this->speed_waiting) / FRAME_BYTES;
+    const double speed = (double)frames * 1e6 / (double)elapsed / RATE;
+    this->speed_since = now;
+    this->speed_frames = 0;
+    this->speed_waiting = waiting;
+
+    if (speed > 0.5 && speed < 1.5) {
+        this->wrong_speed = 0;
+        if (!this->proven) {
+            this->proven = true;
+            __atomic_store_n(&this->found, this->choices[this->choice], __ATOMIC_RELAXED);
+            __atomic_store_n(&this->recorder_failed, false, __ATOMIC_RELAXED);
+        }
+        return true;
+    }
+    // Once it has worked, one bad moment of a busy TV does not count.
+    if (this->proven && ++this->wrong_speed < 2) {
+        return true;
+    }
+    if (!this->recorder_failed) {
+        WARN("replay audio: %s runs at %.2f times the right speed; trying another", this->device, speed);
+    }
+    return false;
+}
+
+static bool is_silent(const uint8_t* buf, int frames)
+{
+    for (int i = 0; i < frames * REPLAY_AUDIO_CHANNELS; i++) {
+        int16_t v;
+        memcpy(&v, buf + i * 2, 2);
+        if (v > QUIET_LEVEL || v < -QUIET_LEVEL) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Looks at what the device gave. Returns false when another one has to be tried.
+static bool check_device(replay_audio_t* this, const uint8_t* buf, int frames)
+{
+    const uint64_t now = getticks_us();
+    this->speed_frames += frames;
+    if (!this->heard && !is_silent(buf, frames)) {
+        __atomic_store_n(&this->heard, true, __ATOMIC_RELAXED);
+        this->quiet_wait = QUIET_US;
+        if (this->automatic && this->named != this->choices[this->choice]) {
+            this->named = this->choices[this->choice];
+            INFO("replay audio: there is sound on %s", this->device);
+        }
+    }
+    if (!this->automatic) {
+        return true;
+    }
+    if (!speed_fits(this, now)) {
+        next_device(this, true);
+        return false;
+    }
+    // Silent all along: nothing plays, or this is the wrong one.
+    if (!this->heard && this->choice_count > 1 && now - this->quiet_since > this->quiet_wait) {
+        this->quiet_wait = this->quiet_wait * 2 < QUIET_MAX_US ? this->quiet_wait * 2 : QUIET_MAX_US;
+        next_device(this, false);
+        return false;
+    }
+    return true;
 }
 
 // Writes whole buffers to the encoder of the given run. Holds the lock only for
@@ -228,7 +371,10 @@ static void* audio_run(void* data)
 
     while (this->running) {
         if (this->in_fd < 0 && getticks_us() >= this->recorder_next_try) {
-            recorder_open(this);
+            if (!this->automatic || choose_device(this)) {
+                recorder_open(this);
+                device_opened(this);
+            }
             held = 0;
             realign = true;
             this->recorder_next_try = getticks_us() + RECORDER_RETRY_US;
@@ -246,12 +392,25 @@ static void* audio_run(void* data)
                         this->device, this->log_path);
                     __atomic_store_n(&this->recorder_failed, true, __ATOMIC_RELAXED);
                 }
-                recorder_close(this);
+                if (this->automatic) {
+                    next_device(this, true);
+                } else {
+                    recorder_close(this);
+                }
                 frames = 0;
-            } else if (frames > 0 && this->recorder_failed) {
+            } else if (frames > 0 && this->recorder_failed && !this->automatic) {
                 INFO("replay audio: sound from %s is back", this->device);
                 __atomic_store_n(&this->recorder_failed, false, __ATOMIC_RELAXED);
             }
+        }
+
+        const size_t got = (size_t)frames * FRAME_BYTES;
+        if (this->in_fd >= 0 && !check_device(this, buf, frames)) {
+            held = 0;
+            frames = 0;
+        } else if (!this->proven) {
+            frames = 0; // it may be at the wrong speed
+            realign = true;
         }
 
         pthread_mutex_lock(&this->lock);
@@ -270,7 +429,6 @@ static void* audio_run(void* data)
             }
         }
 
-        const size_t got = (size_t)frames * FRAME_BYTES;
         uint8_t* sound = buf;
         if (ready) {
             // Where the stream should be by now, and how far off this chunk is
@@ -339,6 +497,9 @@ replay_audio_t* replay_audio_start(const char* device, int delay_ms, bool aac, c
         return NULL;
     }
     snprintf(this->device, sizeof(this->device), "%s", device);
+    this->automatic = strcmp(device, "auto") == 0;
+    this->found = this->named = -1;
+    this->quiet_wait = QUIET_US;
     snprintf(this->log_path, sizeof(this->log_path), "%s/arecord.log", log_dir);
     this->delay_frames = MS(delay_ms);
     this->use_aac = aac;
@@ -361,6 +522,23 @@ replay_audio_t* replay_audio_start(const char* device, int delay_ms, bool aac, c
 bool replay_audio_lost(replay_audio_t* this)
 {
     return __atomic_load_n(&this->recorder_failed, __ATOMIC_RELAXED);
+}
+
+bool replay_audio_heard(replay_audio_t* this)
+{
+    return __atomic_load_n(&this->heard, __ATOMIC_RELAXED);
+}
+
+void replay_audio_device(replay_audio_t* this, char* out, size_t out_size)
+{
+    const int found = __atomic_load_n(&this->found, __ATOMIC_RELAXED);
+    if (!this->automatic) {
+        snprintf(out, out_size, "%s", this->device);
+    } else if (found >= 0) {
+        snprintf(out, out_size, "plughw:0,%d", found);
+    } else {
+        out[0] = '\0';
+    }
 }
 
 void replay_audio_stop(replay_audio_t* this)

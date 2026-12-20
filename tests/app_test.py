@@ -125,6 +125,14 @@ def tv_limit(disk_mb, apps_mb, count, mb=32):
 
 
 sys.path.insert(0, "app")
+from mp4cut import silent  # noqa: E402
+for source, codec, want in (("anullsrc=r=48000:cl=stereo", "aac", True), ("anoisesrc=a=0.0005:r=48000", "aac", False),
+                            ("anullsrc=r=48000:cl=stereo", "ac3", False), (None, None, False)):
+    quiet = T + "/sound.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=160x90:r=30:d=5"]
+                   + (["-f", "lavfi", "-i", source, "-c:a", codec] if source else [])
+                   + ["-t", "5", "-c:v", "libx264", "-preset", "ultrafast", quiet], check=True)
+    assert silent(quiet) is want, (source, codec)
 with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
     sizes = {name: tv_limit(*a) for name, a in {
         "tiny": (600, 300, 40), "this TV": (5800, 2500, 120), "big": (16000, 4000, 300)}.items()}
@@ -179,6 +187,7 @@ try:
 
     both = library()["clips"]
     assert [c["sound"] for c in both] == ["aac", None]
+    assert [c["silent"] for c in both] == [False, False]
     assert [c["token"] for c in both][0] == token and len(both) == 2 and 59 <= both[0]["duration"] <= 63, both
     path = os.path.join(CLIPS, [n for n in clips() if n != "replay-found.mp4"][0])
     whole = open(path, "rb").read()
