@@ -1,10 +1,11 @@
 {
-  "id": "org.couchclip.app",
+  "id": "io.github.jubilant-slips.couchclip",
   "version": "0.1.0",
   "vendor": "couchclip",
   "type": "web",
   "main": "index.html",
   "title": "CouchClip",
+  "appDescription": "Save the last minute of your TV, and share it from your phone",
   "icon": "assets/icon80.png",
   "largeIcon": "assets/icon130.png",
   "resolution": "1920x1080",

@@ -9,14 +9,15 @@
 #                                      Changes nothing.
 #   install-tv.sh TV_ADDRESS report    Save a description of the TV, with logs, in
 #                                      this folder, to send in when it goes wrong.
-# Run it from an unpacked package (scripts/build.sh makes one in dist/).
+# Run it from an unpacked package (scripts/build.sh makes one in dist/). Homebrew Channel
+# can install CouchClip too, without a computer. Both end up the same.
 set -eu
 what="${2:-install}"
-case "$#-$what" in 1-install|2-lights|2-remove|2-check|2-report) ;; *) sed -n '2,12s/^# //p' "$0"; exit 1 ;; esac
+case "$#-$what" in 1-install|2-lights|2-remove|2-check|2-report) ;; *) sed -n '2,13s/^# //p' "$0"; exit 1 ;; esac
 here=$PWD
 cd "$(dirname "$0")"
 tv="root@$1"
-D=/media/developer/couchclip
+T=/tmp/couchclip-install
 if [ "$what" = check ]; then
     exec ssh "$tv" "sh -s check" < tv-report.sh
 elif [ "$what" = report ]; then
@@ -27,8 +28,11 @@ elif [ "$what" = report ]; then
     echo "Then add it to https://github.com/jubilant-slips/couchclip/issues/new/choose"
     exit
 elif [ "$what" = remove ]; then
-    exec ssh "$tv" "python3 $D/app/setup.py remove"
+    COPYFILE_DISABLE=1 tar cf - setup.py | ssh "$tv" \
+        "rm -rf $T && mkdir $T && tar xf - -C $T && python3 -B $T/setup.py remove; r=\$?; rm -rf $T; exit \$r"
+    exit
 fi
-[ -f engine/hyperion-webos ] || { echo "No recorder next to this script: run it from a package, see scripts/build.sh" >&2; exit 1; }
-COPYFILE_DISABLE=1 tar cf - app engine couchclip-save.sh ts2mp4.py | ssh "$tv" \
-    "mkdir -p $D/clips && rm -rf $D/engine && tar xf - -C $D && chown -R root:root $D/app $D/engine && python3 $D/app/setup.py $what"
+set -- io.github.*_all.ipk
+[ -f "$1" ] || { echo "No package next to this script: run it from a release, or see scripts/build.sh" >&2; exit 1; }
+COPYFILE_DISABLE=1 tar cf - setup.py "$1" | ssh "$tv" \
+    "rm -rf $T && mkdir $T && tar xf - -C $T && python3 -B $T/setup.py $what $T/$1; r=\$?; rm -rf $T; exit \$r"

@@ -21,6 +21,15 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
 .brief #card{padding:14px 28px;border-radius:40px}
 .problem #card{width:560px;padding:26px 32px;border-radius:20px}
 .problem #title{font-size:32px;margin-bottom:6px}
+/* Setting up, once: this one is in the middle, and waits for an answer. */
+#setup{display:none;position:absolute;left:460px;top:50%;width:1000px;transform:translateY(-50%);padding:52px 60px;border-radius:20px;background:#15171a}
+.setup #setup{display:block}
+.setup #card{display:none}
+#setup h1{font-size:48px;font-weight:600;margin-bottom:20px}
+#setup p{font-size:30px;line-height:1.45;color:#d6d3cb;margin-bottom:18px}
+#buttons{margin-top:34px}
+#buttons button{font:600 30px 'LG Smart UI',sans-serif;color:#f4f1ea;background:#2c2f34;border:0;border-radius:36px;padding:16px 38px;margin-right:20px;outline:none}
+#buttons button:focus{background:#f4f1ea;color:#15171a}
 </style>
 </head>
 <body>
@@ -31,6 +40,11 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
   </div>
   <div id="title"></div>
   <div id="message"></div>
+</div>
+<div id="setup">
+  <h1 id="heading"></h1>
+  <div id="text"></div>
+  <div id="buttons"></div>
 </div>
 <script src="qr.js"></script>
 <script>
@@ -50,10 +64,16 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
  * Starting the app takes the TV seconds, so the clip server loads it ahead of
  * the press, without a window. The press then arrives as a relaunch.
  *
+ * Homebrew Channel only unpacks the app. So when no clip server answers, the app looks
+ * whether it was ever set up, and offers to do that: see setUp() and setup.py.
+ *
  * Strict ES5, for older TVs.
  */
 (function () {
   var API = 'http://127.0.0.1:8095/api/';
+  var ID = 'io.github.jubilant-slips.couchclip';
+  var SETUP = 'python3 -B /media/developer/apps/usr/palm/services/' + ID + '.service/setup.py ';
+  var PROGRESS = '/tmp/couchclip-setup.json';
   var BACK = { 461: 1, 8: 1 };
   var SHOWN_MS = 20000, SAVING_MS = 90000, BRIEF_MS = 1500, PROBLEM_MS = 8000;
   var PROBLEMS = {
@@ -61,8 +81,24 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     piccap: ['PicCap is on', 'Only one app can capture the screen. Turn PicCap off, then restart the TV.'],
     full: ['The TV is out of space', 'Delete clips from your phone or remove an app, then try again.'],
     none: ['CouchClip is not running', 'Its clip server did not answer. Restart the TV, then try again.'],
+    slow: ['The TV is busy', 'CouchClip did not answer in time. Try again in a minute.'],
+    starting: ['CouchClip was not running', 'It is starting now. Try again in a minute. If you see this again, restart the TV.'],
     failed: ['The clip was not saved', 'Something went wrong on the TV. Press the button to try again.']
   };
+  // Why it could not be set up. The kinds are those in setup.py.
+  var REFUSED = {
+    channel: ['Homebrew Channel did not answer', 'CouchClip needs it to set itself up. Update Homebrew Channel, restart the TV, then open CouchClip again.'],
+    root: ['This TV is not rooted', 'CouchClip needs root to record the screen. Open the settings of Homebrew Channel: the root status there has to be "ok".'],
+    python: ['This TV cannot run CouchClip', 'It does not have Python 3, which CouchClip needs. No setting changes that, so you can uninstall CouchClip.'],
+    encoder: ['This TV cannot run CouchClip', 'It does not have the video encoder that CouchClip needs (rvenc). Only some LG TVs do. No setting changes that, so you can uninstall CouchClip.'],
+    piccap: ['PicCap is on', 'Only one app can capture the screen. Open CouchClip again to let it take over, or turn off PicCap and its autostart first.'],
+    rights: ['CouchClip could not be set up', 'Homebrew Channel could not give it the right to record. Update Homebrew Channel, restart the TV, then try again.'],
+    recorder: ['The recorder did not start', 'Everything is back as it was. This TV may not work with CouchClip.'],
+    server: ['The clip server did not start', 'Restart the TV, then open CouchClip again.'],
+    failed: ['CouchClip could not be set up', 'Something went wrong on the TV. Restart the TV, then try again.']
+  };
+  var HELP = 'Tell us about it, so that it can be fixed: github.com/jubilant-slips/couchclip';
+  var settingUp = false;
   var token = '', saved = false, away = false, ended = false, closing = false;
   var timer = null, poll = null, tick = null, waiting = false, pressedAt = 0;
 
@@ -79,7 +115,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     x.open('POST', API + what, true);
     x.timeout = ms;
     x.onload = function () { end(x.status, x.responseText); };
-    x.onerror = x.ontimeout = function () { end(0, ''); };
+    x.onerror = function () { end(0, ''); };
+    x.ontimeout = function () { end(0, '{"error":"slow"}'); };
     x.send(JSON.stringify(body));
   }
 
@@ -97,7 +134,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     if (closing) return;
     closing = true;
     clearInterval(poll);
-    document.body.className = document.body.className.replace('on ', '');
+    document.body.className = document.body.className.replace(/on |setup/, '');
     // Tells the server to load the app again for the next press.
     ask('done', {}, 2000, function () {});
     setTimeout(function () { window.close(); }, 350);
@@ -148,10 +185,126 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     });
   }
 
+  // Runs a command as root, through Homebrew Channel. cb gets its answer, or null.
+  function run(command, ms, cb) {
+    var Bridge = window.WebOSServiceBridge || window.PalmServiceBridge, done = false;
+    function end(r) {
+      if (done) return;
+      done = true;
+      cb(r);
+    }
+    if (!Bridge) return end(null);
+    run.bridge = new Bridge();  // kept, or it may be gone before the answer comes
+    run.bridge.onservicecallback = function (text) {
+      var r = null;
+      try { r = JSON.parse(text); } catch (e) {}
+      end(r);
+    };
+    run.bridge.call('luna://org.webosbrew.hbchannel.service/exec', JSON.stringify({ command: command }));
+    setTimeout(function () { end(null); }, ms);
+  }
+  function parsed(r) {
+    try { return JSON.parse(r.stdoutString); } catch (e) { return null; }
+  }
+
+  // buttons: [[label, what it does]], the first has the focus.
+  function page(heading, paragraphs, buttons) {
+    if (closing) return;
+    $('heading').textContent = heading;
+    $('text').innerHTML = $('buttons').innerHTML = '';
+    paragraphs.forEach(function (text) {
+      var p = document.createElement('p');
+      p.textContent = text;
+      $('text').appendChild(p);
+    });
+    buttons.forEach(function (b) {
+      var button = document.createElement('button');
+      button.textContent = b[0];
+      button.onclick = b[1];
+      button.onmouseover = function () { button.focus(); };
+      $('buttons').appendChild(button);
+    });
+    document.body.className = 'setup';
+    if (buttons.length) $('buttons').firstChild.focus();
+  }
+  function setupKey(code) {
+    var at = document.activeElement, next;
+    if (BACK[code]) return close();
+    if (!at || at.parentNode !== $('buttons')) at = null;
+    if (code === 13 && at) at.click();
+    next = !at ? $('buttons').firstChild : code === 37 ? at.previousSibling : code === 39 ? at.nextSibling : null;
+    if (next) next.focus();
+  }
+  function refuse(kind) {
+    var known = REFUSED[kind] ? kind : 'failed', paragraphs = [REFUSED[known][1]];
+    if (known === 'rights' || known === 'recorder' || known === 'server' || known === 'failed') paragraphs.push(HELP);
+    page(REFUSED[known][0], paragraphs, [['Close', close]]);
+  }
+
+  // No server of this version answered. Either it was never set up, or it does not run.
+  function setUp() {
+    settingUp = true;
+    page('CouchClip', ['Checking your TV'], []);
+    run(SETUP + 'state', 40000, function (r) {
+      var state = parsed(r);
+      if (!state) return refuse(r && /python3.*not found/.test(r.stderrString || '') ? 'python' : r && r.stderrString ? 'failed' : 'channel');
+      if (state.problem) return refuse(state.problem);
+      if (state.ready) {
+        // Also gives the recorder its rights again, in case an update took them.
+        run('setsid ' + SETUP + 'update > /dev/null 2>&1 < /dev/null &', 10000, function () {});
+        settingUp = false;
+        return problem('starting');
+      }
+      offer(state);
+    });
+  }
+  function offer(state) {
+    var what = ['Your TV will remember the last minute of what is on, so that you can save it with one press. ' +
+      'This runs all the time and starts with the TV. Clips stay on the TV, for phones on your home network.'];
+    if (state.old) what.push('This replaces the CouchClip you have. Your clips and settings stay.');
+    if (state.piccap) {
+      what.push('PicCap is on, and a TV lets only one app capture the screen. CouchClip can take its place and keep your lights on, ' +
+        'with the same settings. Uninstalling CouchClip turns PicCap back on.');
+      what.push('No need for the lights? Choose Not now, and turn off PicCap and its autostart first.');
+    }
+    page('Set up CouchClip?', what, [
+      [state.piccap ? 'Set up, and keep my lights' : 'Set up', function () { start(state.piccap); }], ['Not now', close]]);
+  }
+  function start(lights) {
+    page('Setting up', ['This can take a minute.'], []);
+    // In the background, because it takes longer than an answer may.
+    run('rm -f ' + PROGRESS + '; setsid ' + SETUP + 'setup' + (lights ? ' lights' : '') + ' > /dev/null 2>&1 < /dev/null &', 10000, function (r) {
+      if (!r || r.returnValue === false) return refuse('channel');
+      follow(Date.now() + 240000);
+    });
+  }
+  function follow(until) {
+    if (closing) return;
+    run('cat ' + PROGRESS, 5000, function (r) {
+      var now = parsed(r);
+      if (now && now.error) return refuse(now.error);
+      if (now && now.done) return ready(now);
+      if (Date.now() > until) return refuse('failed');
+      setTimeout(function () { follow(until); }, 1000);
+    });
+  }
+  function ready(now) {
+    var what = ['Point a button of your remote at the CouchClip app, for example with Glasshouse. ' +
+      'When something good happened, press it and scan the code with your phone. Opening CouchClip from your apps does the same.'];
+    if (now.replaced) what.push('Did you have a button for it already? Point it at this new CouchClip app.');
+    if (now.lights && !now.connected) what.push('Your lights do not answer yet. Check that Hyperion or HyperHDR is running.');
+    if (now.sound === 'missing') {
+      what.push('CouchClip does not know where this TV has its sound, so clips are silent for now. You can help to add your TV at');
+      what.push('github.com/jubilant-slips/couchclip');
+    }
+    page('CouchClip is ready', what, [['Done', close]]);
+  }
+
   function press() {
     waiting = false;
     pressedAt = Date.now();
     ask('press', {}, 8000, function (r, why) {
+      if (why === 'none' || (r && r.app !== ID)) return setUp();
       if (!r) return problem(why);
       token = r.token;
       poll = setInterval(look, 700);
@@ -167,12 +320,14 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
 
   document.addEventListener('keydown', function (e) {
     e.preventDefault();
-    if (BACK[e.keyCode]) close();
+    if (settingUp) setupKey(e.keyCode);
+    else if (BACK[e.keyCode]) close();
     else putAway();
   }, true);
-  document.addEventListener('click', putAway);
+  document.addEventListener('click', function () { if (!settingUp) putAway(); });
   document.addEventListener('webOSRelaunch', function () {
     if (waiting) return press();
+    if (settingUp) return;
     // The button again puts the card away. Not when it was only pressed twice.
     if (Date.now() - pressedAt > 2000) putAway();
   });

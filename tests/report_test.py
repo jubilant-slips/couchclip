@@ -11,7 +11,7 @@ import tempfile
 T = tempfile.mkdtemp()
 BIN, D = T + "/bin", T + "/media/developer/couchclip"
 SERVICES = T + "/media/developer/apps/usr/palm/services/"
-OURS = SERVICES + "org.couchclip.app.service"
+OURS = SERVICES + "io.github.jubilant-slips.couchclip.service"
 KEY, TOKEN = "aB-_" * 4, "CLIP234" * 2  # made up, as long as real ones
 PRIVATE = ["192.168.7.42", "lamp-server.home", "SERIAL123", "a4:36:c7:01:02:03", "fe80::a636:c7ff:fe01:203",
            "2001:db8:1:2:3:4:5:6", KEY, TOKEN, "NetflixTitle", "HomeWifi", "PRIVATE KEY", ".tls-"]
@@ -83,8 +83,8 @@ try:
     assert "PicCap is on" in run("check")
 
     # Installed, with private things wherever they could be.
-    shutil.copytree("app", D + "/app")
-    write(D + "/app/version.txt", "1.2.3\n")
+    shutil.copytree("app", OURS)
+    write(OURS + "/version.txt", "1.2.3\n")
     write(D + "/config.json", json.dumps({"address": "lamp-server.home", "port": 19400, "replay": True}))
     write(D + "/clips/.key", KEY)
     write(D + "/clips/.tls-192.168.7.42.pem", "-----BEGIN PRIVATE KEY-----")
@@ -111,7 +111,6 @@ try:
           % asked, 0o755)
     out = run("report")
     assert "not running" in out and not os.path.exists(asked), "asking for the status starts the recorder"
-    os.makedirs(OURS)
     shutil.copy(shutil.which("sleep"), OURS + "/hyperion-webos")
     engine = subprocess.Popen([OURS + "/hyperion-webos", "600"])
     out = run("report")

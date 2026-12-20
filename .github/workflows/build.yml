@@ -1,5 +1,5 @@
 # Tests and a package for every change. Pushing a tag like 0.3.0 also makes a release
-# with that package.
+# with that package, and offers it to TVs that have added our list to Homebrew Channel.
 name: Build
 
 on:
@@ -39,7 +39,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: couchclip
-          path: dist/*.tar.gz*
+          path: |
+            dist/*.tar.gz*
+            dist/*.ipk
+            dist/*.json
           if-no-files-found: error
 
   release:
@@ -56,5 +59,16 @@ jobs:
       - run: |
           case "$GITHUB_REF_NAME" in 0.*) beta=--prerelease ;; *) beta= ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "CouchClip $GITHUB_REF_NAME" --generate-notes --verify-tag $beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # The branch has only these files, and always those of the last release. Homebrew
+      # Channel reads them from raw.githubusercontent.com, because "latest" in the address
+      # of a release leaves out pre-releases.
+      - name: Offer it in Homebrew Channel
+        run: |
+          mkdir homebrew && cp dist/repo.json dist/*.manifest.json homebrew && cd homebrew
+          git init -q -b homebrew && git add .
+          git -c user.name=github-actions -c "user.email=41898282+github-actions[bot]@users.noreply.github.com" commit -q -m "CouchClip $GITHUB_REF_NAME"
+          git push -q --force "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY" homebrew
         env:
           GH_TOKEN: ${{ github.token }}
