@@ -5,6 +5,9 @@ recording of Safari in the iPhone simulator. The TV is drawn, and shows Big Buck
 live, the clip server got the same film in real time, and the phone is as far behind the drawn TV
 as it was behind that. A recording of a real TV is better, see below.
 
+`docs/media/stills` has a picture of each step from the same recording, for posts. Keep the film's credit
+in them. They go out of date with the demo.
+
 `make.mjs` makes `phone.png`, and an older `demo.webp` with a drawn match, phone and chat. It writes
 over both. It needs Google Chrome and Docker, and nothing else on ports 8095 and 8096:
 
