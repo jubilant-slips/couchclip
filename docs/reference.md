@@ -102,6 +102,9 @@ next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
 | 1080p30 | 26 fps, 28 ms | refused |
 | 1080p60 | 15 fps, 30 ms | refused |
 
+That was before the blending used NEON (`unicapture/blend.c`), which
+[about halved it](findings.md#update-2026-12-19-blending-and-saving) at 720p30.
+
 With real video, sound and the lights on, 720p30 ran at 30 fps and kept the TV
 about 60% busy. Reading frames out of graphics memory is the expensive part: a
 720p UI grab takes 7 ms plus 13 ms to copy, so it is done every third frame and
@@ -216,6 +219,8 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 | `tools/replay-config.example.json` | The replay settings, with their defaults |
 | `tests/replay_host_test.c` | Host test for replay pacing and encoder restarts |
 | `tests/app_test.py`, `tests/setup_test.py`, `tests/report_test.py` | Tests of the clip server, the installer and the report (need Docker) |
+| `tests/ts2mp4_test.py` | Test of the MP4 converter: the same clip from parts as from one file, and its memory |
+| `tests/blend_test.c` | Host test that the NEON blending gives what libyuv gives. Only an ARM computer tests the NEON code |
 | `tests/log_test.c` | Host test of the recorder's own log |
 | `tests/capture_test.c` | Host test of the capture loop, with and without lights |
 | `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |

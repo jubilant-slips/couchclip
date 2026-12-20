@@ -129,3 +129,29 @@ it, PicCap's files are untouched, and PicCap is restarted at the end.
 - The TV's logger blocks a program that logs a lot. The last line then is
   `NL_LOG_BLOCKED`. It blocked the recorder one second after a start. So the recorder
   has its own log, `recorder.log` next to the segments, of at most twice 256 kB.
+
+## Update 2026-12-19: blending and saving
+
+Measured on the TV, with the recorder, sound and lights running. The first two rows are
+`tests/replay_bench.c` with made-up frames and no encoder, next to the installed recorder.
+
+| | Before | After |
+| --- | --- | --- |
+| Preparing a 720p picture with UI over a third of it | 11.8 ms, 42% of a core in all | 5.3 to 6.1 ms, 25% |
+| The same, video only | 5.4 ms, 25% | 4.7 ms, 22% |
+| Most memory to convert a minute (33 MB) to MP4 | 104 MB, and a 33 MB joined copy in `/tmp` | 39 MB, no joined copy |
+| Time to convert it | 2.2 s | 2.3 s |
+| YouTube playing, without UI: capture process | 72% of a core, 3,330 context switches/s | 66%, 2,650 |
+| The same: `gst-launch` | 60%, 6,840 | 62%, 6,470 |
+| Sound minus picture (`replay_av_test`, `REAL_ENCODER=1`) | -19 ms | -32 ms |
+
+- libyuv has no NEON `BlendPlane`, so it blended one pixel at a time (`BlendPlaneRow_C`).
+  `unicapture/blend.c` gives the same result. It only helps while some UI is on screen.
+- 1.4 MB pictures went through a 64 kB pipe to the encoder. It is 1 MB now.
+- The live rows are one sample of 25 s each, so small differences mean little.
+- The sound offset depends on where the flash falls in a 33 ms frame, and changes with every start.
+  On a computer, four starts of each version gave -4 to -23 ms before and +2 to -31 ms after.
+- Through the save button's server: an answer after 0.15 s, and the clip (49 s) ready after 4 s.
+- On a computer, `ts2mp4.py` was not slower than `ffmpeg -c copy` (0.13 s and 0.12 s), so another
+  language would not make saving faster.
+- Not measured: the memory of the preloaded app, and why `gst-launch` needs 60% of a core.

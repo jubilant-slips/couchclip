@@ -5,15 +5,17 @@
 set -eu
 T=$(mktemp -d)
 CC="gcc -std=gnu11 -O2 -Wall -Wextra -Icapture/src -Icapture/unicapture"
-SRC="capture/unicapture/replay.c capture/unicapture/replay_audio.c capture/unicapture/replay_aac.c capture/src/utils.c tests/host_log.c"
+SRC="capture/unicapture/replay.c capture/unicapture/blend.c capture/unicapture/replay_audio.c capture/unicapture/replay_aac.c capture/src/utils.c tests/host_log.c"
 $CC -o "$T/host" tests/replay_host_test.c $SRC -lyuv -lpthread -lm -ldl
 $CC -o "$T/av" tests/replay_av_test.c $SRC -lyuv -lpthread -lm -ldl
+$CC -o "$T/blend" tests/blend_test.c capture/unicapture/blend.c -lyuv
 $CC -o "$T/rate" tests/rate_check_test.c capture/unicapture/rate_check.c
-$CC -Wno-format -fsanitize=address -o "$T/capture" tests/capture_test.c capture/unicapture/unicapture.c capture/unicapture/converter.c \
+$CC -Wno-format -fsanitize=address -o "$T/capture" tests/capture_test.c capture/unicapture/unicapture.c capture/unicapture/converter.c capture/unicapture/blend.c \
     capture/unicapture/rate_check.c capture/src/utils.c tests/host_log.c -lyuv -lpthread -lm -ldl
 $CC -Itests/fakeinclude -o "$T/log" tests/log_test.c capture/src/log.c capture/src/utils.c -lpthread
 "$T/rate"
 "$T/log"
+"$T/blend"
 export PATH="$PWD/tests/fakebin:$PATH" PYTHONDONTWRITEBYTECODE=1
 gst-inspect-1.0 > /dev/null 2>&1 # build the plugin cache once, not in every test
 
@@ -38,6 +40,7 @@ restart) av restart 32 12 aac 10 10 60 3 ;;
 capture) capture ;;
 all)
     capture &
+    { python3 tests/ts2mp4_test.py > "$T/ts2mp4.log" 2>&1 && cat "$T/ts2mp4.log"; } || { cat "$T/ts2mp4.log"; touch "$T/failed"; } &
     { "$T/host" > "$T/host.log" 2>&1 && echo "ok   pacing"; } || { cat "$T/host.log"; touch "$T/failed"; } &
     av steady 30 20 aac "" 18 60 7 &
     av steady-ac3 30 20 ac3 "" 18 60 7 ac3 &
