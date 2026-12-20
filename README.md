@@ -22,21 +22,24 @@ A console-style share button for rooted LG TVs.</p>
 
 You need an LG TV that is [rooted](https://www.webosbrew.org/rooting/) and has
 [Homebrew Channel](https://github.com/webosbrew/webos-homebrew-channel), and a particular video encoder that only
-some LG TVs have. This is new, and **only one model has been tried so far**:
+some LG TVs have. This is a beta, and **only one model has been tried so far**:
 
 | TV | webOS | Works? |
 | --- | --- | --- |
-| LG B4 (OLED65B4AUA, 2024) | 10.3.2 | ✅ Picture, sound and lights |
+| LG B4 (OLED65B4AUA, 2024) | 10.3.2 | ✅ Picture, sound, lights and HDMI |
 | Yours? | | [Check it](#1-check-your-tv), then [tell us](https://github.com/jubilant-slips/couchclip/issues/new/choose) or [see what others found](https://github.com/jubilant-slips/couchclip/issues?q=is%3Aissue+%22TV%3A%22+in%3Atitle) |
 
 The encoder belongs to TVs with a Realtek chip, so expect a no on others. The check tells you without changing
 anything on the TV.
 
-Not tried yet: HDMI devices such as consoles, protected video, standby, and days of use.
+Not tried yet: protected video, standby, and days of use.
 
 ## Get started
 
 You need a computer with a terminal (Mac, Linux, or WSL on Windows), and SSH turned on in Homebrew Channel's settings.
+If it asks for a password, that is `alpine`, unless you changed it. Anyone on your network can try that one too, so
+[use an SSH key instead](docs/reference.md#ssh-key) when you can.
+
 Would you rather have an AI agent do it with you? Point it at [AGENTS.md](AGENTS.md).
 
 ### 1. Check your TV

@@ -139,6 +139,7 @@ os.truncate(CLIPS + "/replay-cut.mp4", 500000)
 for name, data in (("replay-empty.mp4", b""), ("replay-short.mp4", b"\0\0"), ("replay-zeros.mp4", bytes(99999)), (".key", b"")):
     with open(os.path.join(CLIPS, name), "wb") as f:
         f.write(data)
+fake("replay-stopped.mp4.part", 1, 99999)  # a save that did not end
 with open(CLIPS + "/.index.json", "w") as f:
     json.dump({"A" * 14: {"file": "replay-empty.mp4", "saved": 1, "duration": 60, "size": 9, "sound": None}}, f)
 server = start()
@@ -148,6 +149,7 @@ try:
         assert re.match(r"[\w-]{16}$", f.read())
     assert stat.S_IMODE(os.stat(CLIPS + "/.key").st_mode) == 0o600
     assert call("GET", "/c/" + "A" * 14)[0].status == 404
+    assert not os.path.exists(CLIPS + "/replay-stopped.mp4.part")
     for name in ("cut", "empty", "short", "zeros"):
         os.remove(CLIPS + "/replay-%s.mp4" % name)  # left alone by the server; the rest counts clips
     touch(60)

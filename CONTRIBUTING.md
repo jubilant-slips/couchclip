@@ -35,6 +35,11 @@ same tests and a package automatically.
 
 Contributions are under the [MIT license](LICENSE).
 
+## Report a security problem
+
+Not in an issue, because those are public. Use
+[Report a vulnerability](https://github.com/jubilant-slips/couchclip/security/advisories/new) instead.
+
 ## Make a release
 
 Push a tag of three numbers, higher than the last, on `main`:
@@ -44,4 +49,4 @@ git tag 0.3.0 && git push origin 0.3.0
 ```
 
 GitHub runs the tests, builds the package with that version and publishes it under
-Releases.
+Releases. Versions that start with 0 are marked as a pre-release.
