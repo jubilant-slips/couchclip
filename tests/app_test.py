@@ -143,6 +143,26 @@ with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
 print("     clips kept, MB free:", sizes)
 assert sizes["tiny"][0] >= 4 and sizes["tiny"][1] >= 140 and sizes["this TV"][0] > 45 and sizes["big"][0] > 180, sizes
 
+# Turning the TV off: the state counts, because some TVs say that it failed and go off.
+import server as s
+real = s.luna, s.shutil.which, s.time.sleep
+s.shutil.which, s.time.sleep = lambda n: n, lambda t: None
+for answer, state, want, calls in (
+        ('{ "returnValue": true }', None, True, ["remoteKey"]),
+        ('{"returnValue":false,"errorText":"no"}', "Active Standby", True, ["remoteKey", None]),
+        ('{"returnValue":false,"errorText":"power is busy"}', None, True, ["remoteKey"]),
+        ('{"returnValue":false,"errorText":"no"}', "Active", False, ["remoteKey", None, "localKey", None]),
+        ("", "", False, ["remoteKey", None, "localKey", None])):
+    asked = []
+
+    def luna(uri, params, until):
+        asked.append(params.get("reason"))
+        return answer if uri.endswith("/powerOff") else '{ "state": "%s" }' % state if state else ""
+    s.luna = luna
+    with open(os.devnull, "w") as quiet, contextlib.redirect_stdout(quiet):
+        assert s.turn_off() is want and asked == calls, (answer, state, asked)
+s.luna, s.shutil.which, s.time.sleep = real
+
 fake("replay-found.mp4", 1, 99999)  # saved without the server
 # What a power cut can leave: clips that are empty, cut off or only zeros, in the index or
 # not, and an empty key, which must not become a link that anyone can guess.
@@ -226,10 +246,45 @@ try:
     time.sleep(0.2)
     assert library()["clips"][0]["downloaded"] == 15
 
+    lan = subprocess.check_output(["hostname", "-I"], text=True).split()[0]
+    # What is on now, as a live stream: whole segments only, and every one plays on from the last.
+    touch()
+    room = "/r/%s/" % key
+    assert b"live.m3u8" in call("GET", room + "live")[1]
+    r, data = call("GET", room + "live.m3u8")
+    data_before = data
+    stream = data.decode().split("\n")
+    listed = [l for l in stream if l.endswith(".ts")]
+    lengths = [float(l[8:-1]) for l in stream if l.startswith("#EXTINF:")]
+    assert r.getheader("Content-Type") == "application/vnd.apple.mpegurl" and listed == segs[2:-1], listed
+    assert "#EXT-X-MEDIA-SEQUENCE:2" in stream and "#EXT-X-ENDLIST" not in stream, stream
+    assert len(lengths) == len(listed) and all(1.9 < t < 2.8 for t in lengths), lengths
+    r, data = call("GET", room + listed[0])
+    assert r.getheader("Content-Type") == "video/mp2t" and data == open(os.path.join(RING, listed[0]), "rb").read()
+    live = T + "/live.mp4"
+    seen = subprocess.run(["ffmpeg", "-v", "error", "-live_start_index", "0", "-t", "50", "-i",
+                           "http://127.0.0.1:%d%slive.m3u8" % (PORT, room), "-c", "copy", live], capture_output=True, text=True, timeout=60)
+    assert not seen.stderr and 49 < probe(live) < 52, (seen.stderr, probe(live))
+    steps = [b[0] - a[0] for a, b in zip(packets(live, "v"), packets(live, "v")[1:])]
+    assert max(steps) < 0.04 and min(steps) > 0.03, (min(steps), max(steps))
+    new = os.path.join(RING, "seg%06d.ts" % len(segs))
+    open(new, "w").close()  # the next one has begun, but has nothing in it yet
+    assert call("GET", room + "live.m3u8")[1] == data_before, "the stream must not shrink"
+    os.remove(new)
+    touch(60)  # the TV is off
+    assert call("GET", room + "live.m3u8")[0].status == 404
+    touch()
+    for path_ in ("seg999999.ts", "seg000003.ts.mp4", "encoder.log", "../.key", ""):
+        assert call("GET", room + path_)[0].status == 404, path_
+    assert call("POST", "/r/%s/off" % ("x" * 16), host=lan)[0].status == 403
+    assert call("GET", room + "off")[0].status == 404, "only a tap may turn it off, not a link"
+    assert call("POST", room + "off", host=lan)[0].status == 500  # there is no TV here
+    for path_ in ("live", "live.m3u8", listed[0]):
+        assert call("GET", "/r/%s/%s" % ("x" * 16, path_))[0].status == 404, path_
+
     # Only the app on the TV can save, and only a phone with the key can list or delete.
     api("press", want=403, headers={"Origin": "http://example.com"})
     api("press", want=403, headers={"Host": "example.com:8095"})
-    lan = subprocess.check_output(["hostname", "-I"], text=True).split()[0]
     api("press", want=403, host=lan, headers={"Host": "127.0.0.1:8095"})
     erase([token], key="x" * 16, want=403, host=lan)
     assert call("GET", "/c/%s/status" % token, host=lan)[0].status == 200

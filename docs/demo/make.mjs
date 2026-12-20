@@ -66,8 +66,8 @@ async function match() {
   await t.run(`new Promise(r => { const s = document.createElement('script'); s.src = 'scene.js'; s.onload = r; document.head.append(s); })`);
   await t.run(`globalThis.k = Object.assign(document.createElement('canvas'), { width: 1280, height: 720 }); globalThis.x = k.getContext('2d'); 1`);
   const enc = spawn('docker', ['run', '--rm', '-i', '-v', WORK + ':/demo', IMAGE, 'ffmpeg', '-v', 'error', '-y', '-f', 'image2pipe', '-c:v', 'mjpeg',
-    '-r', FPS, '-i', '-', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo', '-shortest', '-c:v', 'libx264', '-crf', '20', '-g', '20', '-bf', '0',
-    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', '/demo/match.mp4'].map(String), { stdio: ['pipe', 'inherit', 'inherit'] });
+    '-r', FPS, '-i', '-', '-f', 'lavfi', '-i', 'anoisesrc=r=48000:c=pink:a=0.1', '-shortest', '-c:v', 'libx264', '-crf', '20', '-g', '20', '-bf', '0',
+    '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-ac', '2', '-movflags', '+faststart', '/demo/match.mp4'].map(String), { stdio: ['pipe', 'inherit', 'inherit'] });
   for (let f = 0; f < 92 * FPS; f += 10) {
     const jpegs = await t.run(`Array.from({ length: 10 }, (_, i) => { drawScene(x, (${f} + i) / ${FPS}); return k.toDataURL('image/jpeg', .93).slice(23); })`);
     for (const j of jpegs) if (!enc.stdin.write(Buffer.from(j, 'base64'))) await new Promise(r => enc.stdin.once('drain', r));

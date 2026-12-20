@@ -191,3 +191,17 @@ each, so small differences mean little. The busy figures are for all four cores.
 - The card has the line: a ring is about 1,080 pixels around, so once a second it visibly jumps.
 - In the recorded picture the line never moved more than 2 of 720p's pixels at once.
 - The line was not measured with a 30 fps video.
+
+## Update 2026-12-20: Watch live
+
+On the OLED65B4AUA, webOS 10.3.2, with lights on:
+
+- 40 s of the live stream, read from the TV over the network: 1200 pictures and 1875 sound
+  packets, 1280x720 at 30 fps with AAC, with even steps across all segments.
+- Every segment in the list was 2.000 s long.
+- While it was read, the clip server took under 1% of a core by `top`, and the recorder 47-55%.
+- With a made-up source, an iPhone simulator played 11 s behind it.
+- `tvpower/power/powerOff` with reason `remoteKey` turned the TV off. Turned on with the remote, it
+  had not rebooted, and recording and lights came back by themselves.
+- The newest segment is empty until GStreamer first writes to it, so its start time cannot be
+  read then.

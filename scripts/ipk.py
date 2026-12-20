@@ -20,7 +20,7 @@ REPO = os.environ.get("GITHUB_REPOSITORY", "jubilant-slips/couchclip")
 TOP = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 DESCRIPTION = "docs/description.html"
 APP = ["index.html", "qr.js", "assets/icon80.png", "assets/icon130.png"]
-SERVICE = ["app/server.py", "app/setup.py", "app/mp4cut.py", "app/phone.html", "app/run.sh",
+SERVICE = ["app/server.py", "app/setup.py", "app/mp4cut.py", "app/phone.html", "app/live.html", "app/run.sh",
            "tools/couchclip-save.sh", "tools/ts2mp4.py", "capture/services.json"]
 
 

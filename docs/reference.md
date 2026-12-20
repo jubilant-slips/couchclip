@@ -92,12 +92,30 @@ Firefox for Android does not let a page share files, so there Share downloads th
 and says how to send it from Firefox's list of downloads (version 138 or later). That
 needs no certificate. Firefox on a computer can only download.
 
+**Watch live** plays what is on the TV now, for walking out of the room. The server lists the
+recorder's segments as an HTTP Live Stream (`playlist()` in `app/server.py`), so nothing is
+encoded a second time, and the TV keeps nothing extra. It has the quality of the clips, runs 10
+to 15 seconds behind, and can go back about a minute. The TV has to stay on, and the remote still
+decides what plays. Where the recorder gets no picture, live has none either. It always uses port
+8095, because iPhones may refuse a stream over the TV's own certificate. The page starts the
+stream again when it stops, for example after the recorder restarted. Tried for a few minutes with
+an LG B4 and a simulated iPhone: 720p30 with sound, without gaps, and the clip server used under 1%
+of the TV's processor. It also worked on the owner's phone. Not tried yet: hours of watching, and protected video.
+
+**Turn off TV**, on the same page, asks once and then puts the TV in standby as the remote does
+(`turn_off()`, with `tvpower/power/powerOff`). It waits for a clip that is being saved. Some TVs
+answer that it failed and go off all the same, so the server looks at the power state before it
+says so. On the B4 the TV went off, and recording and lights came back when it was turned on. The phone cannot turn the TV on again.
+
+There is no separate code for Watch live: a press saves a clip and shows the code for the same page. With
+the page on the home screen, no press is needed.
+
 Starting the app takes the TV two to four seconds, so the server keeps it loaded
 without a window (`"preload": "full"`) and the button only has to show it.
 
 The server listens on ports 8095 and 8096. Only the app on the TV can save. Any phone that has
-opened a clip gets the link to all of them and can delete them; the links hold random
-tokens, and delete `clips/.key` and restart the TV to make a new one. Port 8095 is
+opened a clip gets the link to all of them, can delete them, can watch live, and can turn the TV off; the links hold random
+tokens. To shut everyone out, delete `clips/.key` and restart the TV to make a new one. Port 8095 is
 plain HTTP, and neither port is meant for the internet, so do not forward them. Clips with AC-3 sound (see [Sound](#sound)) are silent in
 Chrome; the phone page says so.
 
@@ -237,7 +255,7 @@ it replaced 0.3.0, recorded with sound and lights and saved a clip, and an updat
 started again by itself. After a restart of the TV, recording and the lights came back.
 The request that Homebrew Channel uses to remove an app left only the clips and settings, and
 turned PicCap back on. 0.4.0 was then installed from Homebrew Channel's own list, and updated
-to 0.4.1 there. Not tried yet: runs of hours, and standby.
+to 0.4.1 there. Standby was tried once, with Turn off TV. Not tried yet: runs of hours.
 
 With the engine inside PicCap, it worked on an LG OLED65B4AUA, webOS 10.3.2,
 firmware 33.31.75: 720p30 with sound, next to HyperHDR. With made-up

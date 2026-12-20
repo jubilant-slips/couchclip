@@ -75,6 +75,7 @@ logs do not survive that. It saves `couchclip-report-DATE.txt` in the current fo
 | Card: "The clip was not saved" (`failed`) | Joining or converting the clip failed | `Last failed save` and the clip server log |
 | `elevated` is false, or no `videoBackend` | Homebrew Channel did not give the recorder its rights. The clip server tries again every two minutes | Install again. Update Homebrew Channel if that does not help |
 | No picture but the menus are there, or the reverse | One of the two capture libraries does not work on this model | Report it: this is per model |
+| Phone: "The TV did not turn off" | The TV refused standby, and was still on afterwards | `turn off:` in the clip server log has its answer. The remote still works |
 | Clip without sound | Nothing was playing, the TV's device is not known, or another program has it | `soundDevice` and `soundHeard` in the report, then the sound recorder log. An older `replay-audio` or `replay-audio-device` in the settings still counts |
 | Silent only in Chrome | The TV has no `libavcodec.so.59`, so the sound is AC-3 | Nothing to fix. It plays in VLC |
 | Phone cannot open the link | Other network, guest Wi-Fi, or a new TV address | Same Wi-Fi, and a fixed address in the router |
@@ -131,6 +132,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for tests, pull requests and releases, a
   does the rest (`setUp()` in `app/index.html`, `start()` in `app/setup.py`), and the clip server
   watches for a new package or none (`watch_package()`). Leave nothing behind that still runs or breaks
   the boot, because [their repository](https://github.com/webosbrew/apps-repo) does not take such apps.
+- Phones can do two things to the TV: delete clips, and turn it off. Both are a POST behind the key.
 - Only `/api/` on the TV itself may save. Keep the check in `from_tv_app()`, and keep every link
   behind a random token.
 - Users see what the card and the phone page say, so write it for someone holding a remote.

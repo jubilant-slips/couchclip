@@ -23,6 +23,12 @@ video{display:block;width:100%;aspect-ratio:16/9;margin:16px 0 12px;border-radiu
 #lengths button{flex:1;min-height:44px;border-radius:9px}
 #lengths button[aria-pressed=true]{background:var(--bg);font-weight:600}
 .big{display:block;width:100%;padding:14px;margin-top:8px;border-radius:12px;background:var(--raise);color:var(--ink);text-align:center;text-decoration:none;font-weight:600}
+.row{display:flex;gap:8px;margin-top:8px}
+.row .big{flex:1;margin:0;padding:14px 8px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.top>div{min-width:0}
+.pill{flex:none;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 16px;border-radius:22px;background:var(--raise);color:var(--ink);font-weight:600;font-size:15px;text-decoration:none}
+.pill::before{content:"";width:8px;height:8px;border-radius:4px;background:var(--red)}
 .main{background:var(--btn);color:var(--btn-ink)}
 .big:disabled{opacity:.6}
 #how,#steps{margin:12px 0;padding:16px;border-radius:12px;border:1px solid var(--line)}
@@ -48,12 +54,20 @@ video{display:block;width:100%;aspect-ratio:16/9;margin:16px 0 12px;border-radiu
 </style>
 </head>
 <body>
-<h1 id="title">Getting your clip</h1>
-<p id="about" class="soft" role="status">The TV is still saving it.</p>
+<header class="top">
+  <div>
+    <h1 id="title">Getting your clip</h1>
+    <p id="about" class="soft" role="status">The TV is still saving it.</p>
+  </div>
+  <a id="live" class="pill" hidden>Watch live</a>
+</header>
 <main id="clip" hidden>
   <video id="video" controls playsinline preload="metadata"></video>
   <div id="lengths" role="group" aria-label="Length"></div>
-  <button id="share" class="big main" hidden>Share</button>
+  <div class="row">
+    <button id="share" class="big main" hidden>Share</button>
+    <a id="save" class="big">Download</a>
+  </div>
   <div id="how" hidden>
     <p>Your phone will warn that this connection is not private. That is because the TV made its own certificate. The clip still comes straight from your TV.</p>
     <p class="soft">Safari: Show Details, then visit this website.<br>Chrome and others: Advanced, then continue.</p>
@@ -73,7 +87,6 @@ video{display:block;width:100%;aspect-ratio:16/9;margin:16px 0 12px;border-radiu
       <li>Tap the three dots next to the clip, then Share file.</li>
     </ol>
   </div>
-  <a id="save" class="big">Download</a>
   <p id="cannot" class="soft" style="margin-top:12px" hidden>This browser cannot share files. Open this page in Safari or Chrome to share, or download the clip.</p>
   <p id="note" class="soft" hidden>This browser may play the clip without sound. Download it and open it in VLC to hear it.</p>
   <p id="silent" class="soft" hidden>No sound was picked up for this clip. If the TV was playing something you could hear, CouchClip may not know your TV's sound yet. <a href="https://github.com/jubilant-slips/couchclip/blob/main/docs/reference.md#no-sound" target="_blank" rel="noopener">What to do</a></p>
@@ -151,7 +164,7 @@ function choose(clip, length) {
   seconds = length;
   $('how').hidden = $('steps').hidden = true;
   $('share').disabled = false;
-  $('share').textContent = $('share').dataset.label = 'Share ' + name(clip, length);
+  $('share').textContent = 'Share';
   const can = lengths(clip), query = '?s=' + length;
   $('lengths').hidden = can.length < 2;
   $('lengths').replaceChildren(...can.map(l => {
@@ -161,7 +174,6 @@ function choose(clip, length) {
   }));
   $('video').src = '/c/' + clip.token + '/video.mp4' + query;
   $('save').href = '/c/' + clip.token + '/download' + query;
-  $('save').textContent = 'Download ' + name(clip, length);
 }
 
 // Phones only let a page open the share sheet over HTTPS.
@@ -192,10 +204,10 @@ async function share() {
     $('how').hidden = false;
     return;
   }
-  const button = $('share'), label = button.dataset.label, id = current + '.' + seconds;
+  const button = $('share'), label = 'Share', id = current + '.' + seconds;
   if (fetched.id !== id) {
     button.disabled = true;
-    button.textContent = 'Getting the clip';
+    button.textContent = 'Getting it';
     let file;
     try {
       const r = await fetch('/c/' + current + '/download?s=' + seconds);
@@ -217,7 +229,7 @@ async function share() {
     if (id === current + '.' + seconds) button.textContent = label;
   } catch (e) {
     // It took so long that the phone no longer counts the tap. The clip is here now.
-    if (e.name === 'NotAllowedError' && id === current + '.' + seconds) button.textContent = 'Ready. Tap to share';
+    if (e.name === 'NotAllowedError' && id === current + '.' + seconds) button.textContent = 'Tap to share';
   }
 }
 $('share').onclick = share;
@@ -264,7 +276,13 @@ function drawList() {
   } else all.replaceChildren(make('button', { className: 'act red', style: 'padding:0', textContent: 'Delete all', onclick: () => { asking = 'all'; drawList(); } }));
 }
 
+// Always the plain page: iPhones do not play a stream from a certificate they do not know.
+function offerLive() {
+  $('live').href = 'http://' + location.hostname + ':' + (location.port - (SECURE ? 1 : 0)) + '/r/' + key + '/live';
+  $('live').hidden = false;
+}
 function take(library) {
+  offerLive();
   clips = library.clips;
   offer(library.secure);
   const mb = n => Math.round(n / (1 << 20));
