@@ -8,24 +8,34 @@
 /* The window is an overlay: whatever is playing shows through around the card. */
 html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font-family:'LG Smart UI',sans-serif;color:#f4f1ea;cursor:default}
 /* Top right: clear of subtitles, and of most scores and player controls. */
-#card{position:absolute;right:48px;top:48px;width:289px;padding:14px 14px 12px;border-radius:20px;background:#15171a;text-align:center;
+#card{position:absolute;right:48px;top:48px;border-radius:22px;background:#15171a;
   opacity:0;transform:translateY(-16px);transition:opacity .18s ease-out,transform .18s ease-out}
 .on #card{opacity:1;transform:none}
 /* 9 pixels to a dot (25 and a margin of 2 either side), to scan from the sofa. */
-#code{display:block;width:261px;height:261px;border-radius:10px}
-#title{font-size:28px;font-weight:600;line-height:1.25;margin-top:10px}
+#code{position:absolute;left:18px;top:18px;width:261px;height:261px;border-radius:8px}
+/* Around the code, and off its margin: how long the card still stays. */
+#ring{display:block;width:297px;height:297px;fill:none;stroke-width:8}
+#track{stroke:#33363b}
+#left{stroke:#ffb454;stroke-linecap:round}
+@keyframes drain{from{stroke-dashoffset:0}}
+#title{font-size:28px;font-weight:600;line-height:1.25}
 #message{font-size:24px;line-height:1.3;color:#b9b6ae}
-.brief #card{width:auto;padding:14px 28px;border-radius:40px}
-.brief #code,.brief #message{display:none}
-.brief #title{margin:0}
-.problem #card{width:560px;padding:26px 32px;text-align:left}
-.problem #code{display:none}
-.problem #title{font-size:32px;margin:0 0 6px}
+.scan #title,.scan #message,.brief #scan,.brief #message,.problem #scan{display:none}
+.brief #card{padding:14px 28px;border-radius:40px}
+.problem #card{width:560px;padding:26px 32px}
+.problem #title{font-size:32px;margin-bottom:6px}
 </style>
 </head>
 <body>
 <div id="card">
-  <svg id="code" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div id="scan">
+    <!-- Both start at the top and go left, so the ring empties clockwise. -->
+    <svg id="ring" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 297 297">
+      <path id="track" d="M148.5 9H22A13 13 0 0 0 9 22V275A13 13 0 0 0 22 288H275A13 13 0 0 0 288 275V22A13 13 0 0 0 275 9Z"/>
+      <path id="left" d="M148.5 9H22A13 13 0 0 0 9 22V275A13 13 0 0 0 22 288H275A13 13 0 0 0 288 275V22A13 13 0 0 0 275 9Z"/>
+    </svg>
+    <svg id="code" xmlns="http://www.w3.org/2000/svg"></svg>
+  </div>
   <div id="title"></div>
   <div id="message"></div>
 </div>
@@ -36,6 +46,10 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
  * on to the buffer as it is, and only then draws the card, so the card is never
  * in the clip. The server saves the last minute without another press; the phone
  * that scans the code picks the length (phone.html).
+ *
+ * The card is only the code, and a ring that runs out when the card goes. It does
+ * not wait for the clip, because the phone does. Words come only at the end, or
+ * when something is wrong.
  *
  * The window has the remote while it is up, so any button puts the card away, and
  * it never stays long. Nothing is lost: the clip is listed on the phone later.
@@ -48,7 +62,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
 (function () {
   var API = 'http://127.0.0.1:8095/api/';
   var BACK = { 461: 1, 8: 1 };
-  var SHOWN_MS = 15000, BRIEF_MS = 1500, PROBLEM_MS = 8000;
+  var SHOWN_MS = 20000, SAVING_MS = 90000, BRIEF_MS = 1500, PROBLEM_MS = 8000;
   var PROBLEMS = {
     off: ['Nothing to save', 'The recorder has only just started, or it is not running. Try again in a minute.'],
     piccap: ['PicCap is on', 'Only one app can capture the screen. Turn PicCap off, then restart the TV.'],
@@ -110,9 +124,19 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
   function putAway() {
     if (ended) return close();
     if (!token) return;
+    if (saved) return end('brief', 'Saved for later', '', BRIEF_MS);
+    if (away) return;
     away = true;
-    if (saved) end('brief', 'Saved for later', '', BRIEF_MS);
-    else show('brief', 'Saving');
+    show('brief', 'Saving');
+    closeAfter(SAVING_MS);
+  }
+  function countDown() {
+    var left = $('left'), length = left.getTotalLength();
+    left.style.strokeDasharray = length + ' ' + length;
+    left.style.strokeDashoffset = length;
+    left.style.animation = 'drain ' + SHOWN_MS + 'ms linear';
+    clearTimeout(timer);
+    timer = setTimeout(putAway, SHOWN_MS);
   }
 
   function look() {
@@ -123,10 +147,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
       if (r.opened) return end('brief', 'On your phone', '', BRIEF_MS);
       if (!r.ready || saved) return;
       saved = true;
-      if (away) return putAway();
-      show('', 'Saved', 'OK to close');
-      clearTimeout(timer);
-      timer = setTimeout(putAway, SHOWN_MS);
+      if (away) putAway();
     });
   }
 
@@ -136,10 +157,11 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     ask('press', {}, 8000, function (r, why) {
       if (!r) return problem(why);
       token = r.token;
-      if (!r.url || !qrDraw($('code'), r.url)) $('code').style.display = 'none';
-      show('', 'Saving', 'OK to close');
-      closeAfter(90000);
       poll = setInterval(look, 700);
+      // Without a network there is nothing to scan.
+      if (!r.url || !qrDraw($('code'), r.url)) return putAway();
+      show('scan', '');
+      countDown();
     });
   }
   function preloaded() {
