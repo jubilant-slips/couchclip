@@ -75,6 +75,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
   var SETUP = 'python3 -B /media/developer/apps/usr/palm/services/io.github.jubilantslips.couchclip.service/setup.py ';
   var PROGRESS = '/tmp/couchclip-setup.json';
   var BACK = { 461: 1, 8: 1 };
+  // A TV that is busy is slow to show the card, so people press again. That must not hide it.
+  var AGAIN_MS = 2000;
   var SHOWN_MS = 20000, SAVING_MS = 90000, BRIEF_MS = 1500, PROBLEM_MS = 8000;
   var PROBLEMS = {
     off: ['Nothing to save', 'The recorder has only just started, or it is not running. Try again in a minute.'],
@@ -100,7 +102,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
   var HELP = 'Tell us about it, so that it can be fixed: github.com/jubilant-slips/couchclip';
   var settingUp = false;
   var token = '', saved = false, away = false, ended = false, closing = false;
-  var timer = null, poll = null, tick = null, waiting = false, pressedAt = 0;
+  var timer = null, poll = null, tick = null, waiting = false, shownAt = 0;
 
   function $(id) { return document.getElementById(id); }
   function ask(what, body, ms, cb) {
@@ -125,6 +127,7 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
     $('title').textContent = title;
     $('message').textContent = message || '';
     document.body.className = 'on ' + look;
+    shownAt = Date.now();
   }
   function closeAfter(ms) {
     clearTimeout(timer);
@@ -302,7 +305,6 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
 
   function press() {
     waiting = false;
-    pressedAt = Date.now();
     ask('press', {}, 8000, function (r, why) {
       if (why === 'none' || (r && r.app !== ID)) return setUp();
       if (!r) return problem(why);
@@ -328,8 +330,8 @@ html,body{width:1920px;height:1080px;background:transparent;overflow:hidden;font
   document.addEventListener('webOSRelaunch', function () {
     if (waiting) return press();
     if (settingUp) return;
-    // The button again puts the card away. Not when it was only pressed twice.
-    if (Date.now() - pressedAt > 2000) putAway();
+    // The button again puts the card away, once there has been time to see it.
+    if (shownAt && Date.now() - shownAt > AGAIN_MS) putAway();
   });
   if (preloaded()) waiting = true;
   else press();
