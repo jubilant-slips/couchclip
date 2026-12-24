@@ -112,6 +112,9 @@ the page on the home screen, no press is needed.
 
 Starting the app takes the TV two to four seconds, so the server keeps it loaded
 without a window (`"preload": "full"`) and the button only has to show it.
+A TV that is short of memory ends it. The server notices within about 5 seconds and loads it again, but waits
+longer each time (10 seconds, up to two minutes) when the TV keeps ending it soon after. A press meanwhile
+still works, and takes as long as starting the app does.
 
 The server listens on ports 8095 and 8096. Only the app on the TV can save. Any phone that has
 opened a clip gets the link to all of them, can delete them, can watch live, and can turn the TV off; the links hold random

@@ -52,6 +52,10 @@ MIN_FREE = 200 << 20
 MAX_CLIPS = int(os.environ.get("COUCHCLIP_MAX_MB", "0")) << 20  # 0: depends on the TV, see limit()
 SAME_PRESS = 2  # s in which another press is the same one: one opening of the app was seen to send two
 LOAD_CHECK = 120  # s between checks that the recorder runs and the app is loaded
+GONE_CHECK = 5  # s between looks at whether the app's process is still there, which cost next to nothing
+LOADING = 10  # s that the app gets to load
+DROPPED_WITHIN = 120  # s: ended by the TV this soon after loading, the TV is short of memory
+DROPPED_WAIT = 10  # s before loading it again then. Doubles each time, up to LOAD_CHECK
 PACKAGE_CHECK = 5  # s between looks at whether the package is still the one that runs
 PACKAGE_GONE = 30  # s without a package: not being updated, but removed
 
@@ -624,28 +628,82 @@ class Handler(BaseHTTPRequestHandler):
                     store_index()
 
 
+def luna_answer(uri, params):
+    """The answer to one luna call, or None."""
+    def parsed(text):
+        try:
+            return json.JSONDecoder().raw_decode(text, text.index("{"))[0]
+        except ValueError:
+            return None
+    return parsed(luna("luna://" + uri, params, lambda s: parsed(s) is not None))
+
+
+class Loaded:
+    """Keeps the app loaded without a window, so that the button shows the card at once.
+
+    It ends each time the card closes, and a TV that is short of memory ends it too. Loading
+    it again at once may then only make the TV end it again, so that waits longer each time."""
+    def __init__(self):
+        self.pid = None  # the app's process, once the TV has told
+        self.since = None  # when it was loaded, or first seen
+        self.loading = False
+        self.drops = 0  # times in a row that the TV ended it soon after loading
+
+    def look(self):
+        """Load the app if it is not there. Returns how many seconds it can be left alone."""
+        self.pid = None
+        power = luna_answer("com.webos.service.tvpower/power/getPowerState", {}) or {}
+        if power.get("state") != "Active":
+            self.since = None  # it ends with the TV, which is no reason to wait
+            return LOAD_CHECK
+        apps = (luna_answer("com.webos.applicationManager/running", {}) or {}).get("running")
+        if apps is None:
+            return LOAD_CHECK
+        loading, self.loading = self.loading, False
+        now = time.monotonic()
+        for app in apps:
+            if app.get("id") == APP:
+                if self.since is None:
+                    self.since = now
+                pid = str(app.get("webprocessid") or "")
+                self.pid = int(pid) if pid.isdigit() else None
+                return LOADING if loading and not self.pid else LOAD_CHECK
+        if self.since is not None:
+            self.drops = self.drops + 1 if now - self.since < DROPPED_WITHIN else 1
+            self.since = None
+            if self.drops > 1:
+                return min(DROPPED_WAIT << min(self.drops - 2, 10), LOAD_CHECK)
+        luna_answer("com.webos.applicationManager/launch", {"id": APP, "preload": "full"})
+        self.since, self.loading = time.monotonic(), True
+        return LOADING
+
+    def rest(self, seconds):
+        """Wait, but not on when the card closes or the app's process ends."""
+        until = time.monotonic() + seconds
+        while time.monotonic() < until:
+            if card_closed.wait(min(GONE_CHECK, max(0, until - time.monotonic()))):
+                card_closed.clear()
+                time.sleep(1)  # the card fades out and closes
+                self.since, self.drops = None, 0
+                return
+            if self.pid and not os.path.exists("/proc/%d" % self.pid):
+                return
+
+
 def keep_ready():
     """Keep the recorder running: calling its service starts it. Not next to PicCap,
-    because the TV has one capture client at a time.
-
-    Also keep the app loaded without a window, so that the button shows the card
-    at once. It ends each time the card closes, and the TV may end it too."""
-    def ask(uri, params):
-        return luna("luna://" + uri, params, lambda s: s.rstrip().endswith("}"))
+    because the TV has one capture client at a time. Also keep the app loaded."""
+    app = Loaded()
     while True:
+        wait = LOAD_CHECK
         try:
             # A package that was replaced while this did not run has lost its rights.
             if not piccap_capturing() and setup.engine_status().get("elevated") is False:
                 setup.give_rights()
-            on = '"Active"' in ask("com.webos.service.tvpower/power/getPowerState", {})
-            running = ask("com.webos.applicationManager/running", {}) if on else ""
-            if '"running"' in running and '"%s"' % APP not in running:
-                ask("com.webos.applicationManager/launch", {"id": APP, "preload": "full"})
+            wait = app.look()
         except Exception as e:
             print("keep ready: %s" % e, flush=True)
-        if card_closed.wait(LOAD_CHECK):
-            card_closed.clear()
-            time.sleep(1)  # the card fades out and closes
+        app.rest(wait)
 
 
 def package():

@@ -163,6 +163,66 @@ for answer, state, want, calls in (
         assert s.turn_off() is want and asked == calls, (answer, state, asked)
 s.luna, s.shutil.which, s.time.sleep = real
 
+# Keeping the app loaded: again soon when the TV ended it, but not over and over.
+def loads(lives, until, state="Active", closed_at=None):
+    """When the app is loaded, in seconds, if the TV ends it lives(n) seconds after load n."""
+    clock, at, ends = [1000.0], [], []
+    there = lambda: bool(ends) and clock[0] < ends[-1]
+
+    class Closed:
+        shut = False
+
+        def wait(self, seconds):
+            before, clock[0] = clock[0], clock[0] + seconds
+            if closed_at and before < 1000 + closed_at <= clock[0]:
+                self.shut, ends[-1] = True, clock[0]
+            return self.shut
+
+        def clear(self):
+            self.shut = False
+
+    def luna(uri, params, until):
+        clock[0] += 0.1
+        if uri.endswith("/getPowerState"):
+            answer = '{"state":"%s","returnValue":true}' % state
+        elif uri.endswith("/running"):
+            answer = json.dumps({"running": [{"id": "other", "webprocessid": ""}] + (
+                [{"id": s.APP, "webprocessid": "77"}] if there() else []), "returnValue": True})
+        else:
+            assert params == {"id": s.APP, "preload": "full"} and not there(), "loaded twice"
+            at.append(round(clock[0] - 1000))
+            ends.append(clock[0] + lives(len(at)))
+            answer = '{"returnValue":true}'
+        assert not until(answer[:-1]) and until("\r\n" + answer + "\r\n")
+        return "\r\n" + answer + "\r\n"
+
+    from collections import namedtuple
+    real = s.luna, s.time, s.card_closed, s.os.path.exists
+    s.luna, s.card_closed = luna, Closed()
+    s.time = namedtuple("time", "monotonic sleep")(lambda: clock[0], lambda t: clock.__setitem__(0, clock[0] + t))
+    s.os.path.exists = lambda p: there() if p == "/proc/77" else real[3](p)
+    try:
+        app = s.Loaded()
+        while clock[0] < 1000 + until:
+            app.rest(app.look())
+    finally:
+        s.luna, s.time, s.card_closed, s.os.path.exists = real
+    return at
+
+
+assert loads(lambda n: 99999, 3600) == [0]
+again = loads(lambda n: 300, 1500)  # now and then: back within seconds
+assert len(again) == 5 and all(300 <= b - a <= 307 for a, b in zip(again, again[1:])), again
+again = loads(lambda n: 15, 1800)  # all the time: at once, then after 10 s, 20 s and so on
+gaps = [b - a - 15 for a, b in zip(again, again[1:])]
+wanted = [0, 10, 20, 40, 80] + [120] * (len(gaps) - 5)
+assert len(gaps) > 10 and all(0 <= gap - want < 8 for gap, want in zip(gaps, wanted)), gaps
+again = loads(lambda n: 1, 1800)  # before it has even loaded
+assert len(again) < 20, again
+again = loads(lambda n: 99999, 600, closed_at=60)  # the card was used
+assert len(again) == 2 and 60 <= again[1] <= 67, again
+assert loads(lambda n: 1, 3600, state="Active Standby") == []
+
 fake("replay-found.mp4", 1, 99999)  # saved without the server
 # What a power cut can leave: clips that are empty, cut off or only zeros, in the index or
 # not, and an empty key, which must not become a link that anyone can guess.
