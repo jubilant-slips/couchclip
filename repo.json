@@ -1,0 +1,26 @@
+{
+  "packages": [
+    {
+      "id": "io.github.jubilantslips.couchclip",
+      "title": "CouchClip",
+      "iconUri": "https://raw.githubusercontent.com/jubilant-slips/couchclip/0.5.1/app/assets/icon130.png",
+      "shortDescription": "Save the last minute of your TV, and share it from your phone",
+      "fullDescriptionUrl": "https://raw.githubusercontent.com/jubilant-slips/couchclip/0.5.1/docs/description.html",
+      "manifest": {
+        "id": "io.github.jubilantslips.couchclip",
+        "version": "0.5.1",
+        "type": "web",
+        "title": "CouchClip",
+        "appDescription": "Save the last minute of your TV, and share it from your phone",
+        "iconUri": "https://raw.githubusercontent.com/jubilant-slips/couchclip/0.5.1/app/assets/icon130.png",
+        "sourceUrl": "https://github.com/jubilant-slips/couchclip",
+        "rootRequired": true,
+        "ipkUrl": "https://github.com/jubilant-slips/couchclip/releases/download/0.5.1/io.github.jubilantslips.couchclip_0.5.1_all.ipk",
+        "ipkHash": {
+          "sha256": "20866223c5356fd1ffd5eb3a42d30e00f8ed51f46b49c4ad2e3463006934156d"
+        },
+        "ipkSize": 231792
+      }
+    }
+  ]
+}
