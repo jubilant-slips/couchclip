@@ -17,6 +17,88 @@ static long file_size(const char* p)
     return stat(p, &st) == 0 ? (long)st.st_size : -1;
 }
 
+// What a picture turns into on its way to the encoder: without a UI, under one that is
+// empty, covers everything or half covers, and offered much faster than it is encoded.
+static void test_pictures(const char* dir)
+{
+    const int w = 320, h = 180;
+    const size_t y_size = (size_t)w * h, frame = y_size * 3 / 2;
+    char path[300], pipeline[1200];
+    snprintf(pipeline, sizeof(pipeline), "echo $MALLOC_MMAP_MAX_ $MALLOC_TRIM_THRESHOLD_ $MALLOC_ARENA_MAX > %s/env; exec cat > %s/pictures", dir, dir);
+    replay_config_t cfg = { .width = w, .height = h, .fps = 30, .bitrate = 1000000, .seconds = 10,
+        .segment_seconds = 2, .dir = dir, .encoder_opts = "", .pipeline = pipeline };
+    replay_state_t* r = replay_start(&cfg);
+    assert(r);
+    assert(replay_picture_buffer(r, PIXFMT_YUV420_SEMI_PLANAR, w * 2, h) == NULL);
+    assert(replay_picture_buffer(r, PIXFMT_RGB, w, h) == NULL);
+
+    // Phases of 1 s: no UI, empty, opaque, half, empty again. Video pictures are one value
+    // from 20 to 119, which goes up. The UI is white: Y 235 or so, colour 128.
+    frame_info_t video = { .pixel_format = PIXFMT_YUV420_SEMI_PLANAR, .width = w, .height = h };
+    frame_info_t ui = { .pixel_format = PIXFMT_ARGB, .width = w, .height = h };
+    video.planes[0].stride = video.planes[1].stride = w;
+    ui.planes[0].stride = w * 4;
+    const uint8_t alphas[] = { 0, 0, 255, 128, 0 };
+    const uint64_t start = getticks_us();
+    for (uint64_t now = start; now - start < 5000000; now = getticks_us()) {
+        const int phase = (int)((now - start) / 1000000);
+        uint8_t* slot = replay_picture_buffer(r, PIXFMT_YUV420_SEMI_PLANAR, w, h);
+        assert(slot);
+        memset(slot, 20 + (int)((now - start) / 50000), frame);
+        video.planes[0].buffer = slot;
+        video.planes[1].buffer = slot + y_size;
+        if (phase > 0) {
+            uint8_t* argb = replay_picture_buffer(r, PIXFMT_ARGB, w, h);
+            assert(argb && argb != slot);
+            memset(argb, 255, y_size * 4);
+            for (size_t i = 3; i < y_size * 4; i += 4) {
+                argb[i] = alphas[phase];
+            }
+            ui.planes[0].buffer = argb;
+        }
+        replay_offer(r, &video, phase > 0 ? &ui : NULL);
+        assert(replay_picture_buffer(r, PIXFMT_YUV420_SEMI_PLANAR, w, h) != slot);
+        usleep(1000);
+    }
+    replay_stop(r);
+
+    snprintf(path, sizeof(path), "%s/pictures", dir);
+    FILE* f = fopen(path, "rb");
+    uint8_t* p = malloc(frame);
+    int plain = 0, covered = 0, blended = 0, last = 0;
+    while (fread(p, 1, frame, f) == frame) {
+        // One value each: never parts of two pictures.
+        for (size_t i = 1; i < frame; i++) {
+            assert(p[i] == p[i < y_size ? 0 : y_size]);
+        }
+        const int y = p[0], uv = p[y_size];
+        if (y == uv) {
+            assert(y >= last && y < 120);
+            last = y;
+            plain++;
+        } else if (y >= 230) {
+            assert(uv >= 126 && uv <= 130);
+            covered++;
+        } else {
+            // Halfway between the UI and the video, whose value comes from the colour.
+            const int v = uv * 2 - 128;
+            assert(abs(y - (235 + v) / 2) <= 3 && v > last);
+            blended++;
+        }
+    }
+    fclose(f);
+    free(p);
+    printf("pictures: %d video, %d covered, %d blended\n", plain, covered, blended);
+    assert(plain > 80 && covered > 25 && covered < 35 && blended > 25 && blended < 35);
+
+    char env[64] = "";
+    snprintf(path, sizeof(path), "%s/env", dir);
+    f = fopen(path, "r");
+    assert(f && fgets(env, sizeof(env), f));
+    fclose(f);
+    assert(strcmp(env, "0 67108864 1\n") == 0);
+}
+
 int main(void)
 {
     const int w = 320, h = 180;
@@ -56,6 +138,8 @@ int main(void)
         fputs(check, sh);
         assert(pclose(sh) == 0);
     }
+
+    test_pictures(dir);
 
     replay_state_t* r = replay_start(&cfg);
     assert(r);

@@ -2,7 +2,9 @@
 // blending, encoder and sound can keep up with. Needs no video capture, so it
 // can run next to PicCap. Prints the recorder's own statistics.
 //
-// usage: replay_bench DIR WIDTH HEIGHT FPS SECONDS video|mixed encode|discard [AUDIO_DEVICE]
+// Pictures are copied once and the UI is offered with every third, as unicapture.c does.
+//
+// usage: replay_bench DIR WIDTH HEIGHT FPS SECONDS video|mixed|app encode|discard [AUDIO_DEVICE]
 #include "replay.h"
 #include "utils.h"
 #include <assert.h>
@@ -13,6 +15,15 @@
 #include <unistd.h>
 
 #define PICTURES 4
+
+// As the capture thread does: into the recorder's memory, or else into its own.
+static void copy_picture(replay_state_t* r, frame_info_t* f, const uint8_t* src, size_t size, uint8_t* own)
+{
+    uint8_t* to = replay_picture_buffer(r, f->pixel_format, f->width, f->height);
+    f->planes[0].buffer = to != NULL ? to : own;
+    f->planes[1].buffer = f->planes[0].buffer + (size_t)f->width * f->height;
+    memcpy(f->planes[0].buffer, src, size);
+}
 
 int main(int argc, char** argv)
 {
@@ -39,17 +50,21 @@ int main(int argc, char** argv)
         }
         memset(pictures[p] + y_size, 110 + p * 8, y_size / 2);
     }
-    // Player controls over the lower third, half transparent.
+    // Nothing, player controls over the lower third, half transparent, or a whole app.
     uint8_t* argb = calloc(1, y_size * 4);
     assert(argb);
     if (strcmp(argv[6], "mixed") == 0) {
         memset(argb + y_size * 8 / 3 / 4 * 4, 0x80, y_size * 4 / 3 / 4 * 4);
+    } else if (strcmp(argv[6], "app") == 0) {
+        memset(argb, 0xff, y_size * 4);
     }
+    uint8_t* own_video = malloc(y_size * 3 / 2);
+    uint8_t* own_ui = malloc(y_size * 4);
+    assert(own_video && own_ui);
 
     frame_info_t video = { .pixel_format = PIXFMT_YUV420_SEMI_PLANAR, .width = w, .height = h };
     video.planes[0].stride = video.planes[1].stride = w;
     frame_info_t ui = { .pixel_format = PIXFMT_ARGB, .width = w, .height = h };
-    ui.planes[0].buffer = argb;
     ui.planes[0].stride = w * 4;
 
     replay_state_t* r = replay_start(&cfg);
@@ -58,10 +73,13 @@ int main(int argc, char** argv)
     const uint64_t total = strtoull(argv[5], NULL, 10) * (uint64_t)fps;
     uint64_t busy = 0, offered = 0;
     for (uint64_t i = 0; i < total; i = (getticks_us() - start) * fps / 1000000) {
-        video.planes[0].buffer = pictures[i % PICTURES];
-        video.planes[1].buffer = pictures[i % PICTURES] + y_size;
         const uint64_t t = getticks_us();
-        replay_offer(r, &video, &ui);
+        const bool with_ui = offered % 3 == 0;
+        if (with_ui) {
+            copy_picture(r, &ui, argb, y_size * 4, own_ui);
+        }
+        copy_picture(r, &video, pictures[i % PICTURES], y_size * 3 / 2, own_video);
+        replay_offer(r, &video, with_ui ? &ui : NULL);
         busy += getticks_us() - t;
         offered++;
         const uint64_t next = start + (i + 1) * 1000000 / fps, now = getticks_us();
@@ -73,7 +91,7 @@ int main(int argc, char** argv)
     struct rusage u;
     getrusage(RUSAGE_SELF, &u);
     const double cpu = u.ru_utime.tv_sec + u.ru_stime.tv_sec + (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1e6;
-    printf("offered %.1f fps, %.1f ms each on the capture thread; recorder used %.0f%% of one core\n",
+    printf("offered %.1f fps, %.1f ms each on the capture thread; recorder used %.1f%% of one core\n",
         offered / secs, busy / 1000.0 / offered, 100 * cpu / secs);
     fflush(stdout);
     if (argc > 9) { // keep recording while a clip is saved

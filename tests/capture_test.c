@@ -17,15 +17,28 @@
 static uint8_t ui[W * H * 4], video[W * H * 3 / 2];
 static int offered_video, offered_ui, bad, lit, held;
 
-// Stands in for the recorder.
+// Stands in for the recorder. With `slots` it takes pictures in its own memory, and like
+// the real one hands out another buffer after each offer.
+static bool slots;
+static uint8_t video_slots[2][W * H * 3 / 2], ui_slots[2][W * H * 4];
+
+uint8_t* replay_picture_buffer(replay_state_t* replay, pixel_format_t format, int width, int height)
+{
+    (void)replay;
+    bad += width != W || height != H;
+    return !slots ? NULL : format == PIXFMT_ARGB ? ui_slots[offered_ui % 2] : video_slots[offered_video % 2];
+}
+
 void replay_offer(replay_state_t* replay, const frame_info_t* v, const frame_info_t* u)
 {
     (void)replay;
     if (v->pixel_format != PIXFMT_INVALID) {
+        bad += slots && v->planes[0].buffer != video_slots[offered_video % 2];
         offered_video++;
         bad += v->width != W || v->height != H || v->planes[0].buffer[0] != 90;
     }
     if (u != NULL) {
+        bad += slots && u->planes[0].buffer != ui_slots[offered_ui % 2];
         offered_ui++;
         bad += u->width != W || u->height != H || u->planes[0].buffer[W * H * 4 - 1] != 7;
     }
@@ -224,6 +237,10 @@ int main(void)
     failed += run("only recording", false, true, true);
     failed += run("only recording, video alone", false, false, true);
     failed += run("only recording, UI alone", false, true, false);
+    slots = true;
+    failed += run("lights and recording, in the recorder's memory", true, true, true);
+    failed += run("only recording, in the recorder's memory", false, true, true);
+    slots = false;
     failed += run_restart("restart, NV12", false, false, false, PIXFMT_YUV420_SEMI_PLANAR);
     failed += run_restart("restart, RGB", false, false, false, PIXFMT_RGB);
     failed += run_restart("restart for the frame rate", true, false, false, PIXFMT_YUV420_SEMI_PLANAR);

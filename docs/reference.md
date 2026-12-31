@@ -24,7 +24,7 @@ MIT), and takes PicCap's place if you have lights. One capture feeds both:
 - **Ambient** (only with a Hyperion or HyperHDR server set): frames are scaled
   down to the configured size and sent on, as PicCap does.
 - **Replay:** a separate, lower-priority thread blends video and UI at 720p and
-  pipes NV12 into a GStreamer child (`rvscale ! rvenc ! splitmuxsink`), which
+  pipes I420 into a GStreamer child (`videoconvert ! rvscale ! rvenc ! splitmuxsink`), which
   keeps rolling 2 s MPEG-TS segments in `/tmp/couchclip`. If replay falls behind
   it repeats or drops replay frames; the capture thread never waits for it.
 

@@ -39,6 +39,22 @@ int main(void)
         BlendPlane(t, STRIDE, b, STRIDE, f, STRIDE * 2, y, STRIDE, width, ROWS);
         assert(memcmp(x, y, sizeof(x)) == 0); // also nothing written past the width
     }
+
+    // Coverage: colours do not matter, and one odd pixel anywhere is found.
+    static uint8_t argb[3000 * 4];
+    for (size_t pixels = 1; pixels <= 3000; pixels += 733) {
+        for (int alpha = 0; alpha < 256; alpha += 255) {
+            for (size_t i = 0; i < sizeof(argb); i++) {
+                argb[i] = i % 4 == 3 ? (uint8_t)alpha : (uint8_t)rand();
+            }
+            assert(argb_coverage(argb, pixels) == (alpha ? UI_OPAQUE : UI_TRANSPARENT));
+            for (size_t odd = 0; odd < pixels; odd += 61) {
+                argb[odd * 4 + 3] = alpha ? 254 : 1;
+                assert(argb_coverage(argb, pixels) == UI_MIXED);
+                argb[odd * 4 + 3] = (uint8_t)alpha;
+            }
+        }
+    }
 #ifdef __ARM_NEON
     printf("ok   blend (NEON)\n");
 #else

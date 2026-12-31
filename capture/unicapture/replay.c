@@ -46,11 +46,18 @@ struct _replay_state {
     size_t nv12_size;
     size_t argb_size;
 
-    // Mailbox, written by the capture thread under lock.
+    // Pictures change hands by swapping these, never by copying: the capture
+    // thread fills one, the newest complete one waits in the mailbox, and the
+    // replay thread reads the third.
+    uint8_t* fill_video; // NV12, tight. Only the capture thread writes here
+    uint8_t* fill_ui; // ARGB, tight
+    uint8_t* argb_scratch; // only for ARGB video of another size
+
+    // Mailbox, swapped under lock.
     pthread_mutex_t lock;
     pthread_cond_t cond;
-    uint8_t* box_video; // NV12, tight
-    uint8_t* box_ui; // ARGB, tight
+    uint8_t* box_video;
+    uint8_t* box_ui;
     bool box_has_video;
     bool box_ui_new;
     uint64_t box_seq;
@@ -105,6 +112,38 @@ static void copy_or_scale_argb(const frame_info_t* src, uint8_t* dst, int w, int
     }
 }
 
+static void swap_pictures(uint8_t** a, uint8_t** b)
+{
+    uint8_t* t = *a;
+    *a = *b;
+    *b = t;
+}
+
+static bool convert_argb_video(replay_state_t* this, const frame_info_t* video)
+{
+    const uint8_t* argb = video->planes[0].buffer;
+    int stride = video->planes[0].stride;
+    if (video->width != this->width || video->height != this->height) {
+        if (this->argb_scratch == NULL && (this->argb_scratch = malloc(this->argb_size)) == NULL) {
+            return false;
+        }
+        copy_or_scale_argb(video, this->argb_scratch, this->width, this->height);
+        argb = this->argb_scratch;
+        stride = this->width * 4;
+    }
+    ARGBToNV12(argb, stride, this->fill_video, this->width,
+        this->fill_video + this->y_size, this->width, this->width, this->height);
+    return true;
+}
+
+uint8_t* replay_picture_buffer(replay_state_t* this, pixel_format_t format, int width, int height)
+{
+    if (this == NULL || width != this->width || height != this->height) {
+        return NULL;
+    }
+    return format == PIXFMT_YUV420_SEMI_PLANAR ? this->fill_video : format == PIXFMT_ARGB ? this->fill_ui : NULL;
+}
+
 void replay_offer(replay_state_t* this, const frame_info_t* video, const frame_info_t* ui)
 {
     if (this == NULL) {
@@ -118,21 +157,26 @@ void replay_offer(replay_state_t* this, const frame_info_t* video, const frame_i
         return;
     }
 
-    pthread_mutex_lock(&this->lock);
-    if (have_video) {
+    // Outside the lock: nobody else touches the buffers to fill.
+    if (have_video && video->planes[0].buffer != this->fill_video) {
         if (video->pixel_format == PIXFMT_YUV420_SEMI_PLANAR) {
-            copy_or_scale_nv12(video, this->box_video, this->width, this->height);
-            this->box_has_video = true;
-        } else if (video->pixel_format == PIXFMT_ARGB) {
-            // Rare: backends that hand out ARGB video. Convert via the UI scratch buffer.
-            copy_or_scale_argb(video, this->box_ui, this->width, this->height);
-            ARGBToNV12(this->box_ui, this->width * 4, this->box_video, this->width,
-                this->box_video + this->y_size, this->width, this->width, this->height);
-            this->box_has_video = true;
+            copy_or_scale_nv12(video, this->fill_video, this->width, this->height);
+        } else {
+            // Rare: backends that hand out ARGB video.
+            have_video = video->pixel_format == PIXFMT_ARGB && convert_argb_video(this, video);
         }
     }
+    if (want_ui && ui->planes[0].buffer != this->fill_ui) {
+        copy_or_scale_argb(ui, this->fill_ui, this->width, this->height);
+    }
+
+    pthread_mutex_lock(&this->lock);
+    if (have_video) {
+        swap_pictures(&this->fill_video, &this->box_video);
+        this->box_has_video = true;
+    }
     if (want_ui) {
-        copy_or_scale_argb(ui, this->box_ui, this->width, this->height);
+        swap_pictures(&this->fill_ui, &this->box_ui);
         this->box_ui_new = true;
     }
     this->box_seq++;
@@ -297,9 +341,12 @@ static int encoder_open(replay_state_t* this)
         ERR("replay: pipe failed: %s", strerror(errno));
         return -1;
     }
-    // A picture is 1.4 MB. Through the usual 64 kB it takes some 20 rounds of waking
-    // the encoder and waiting for it. Without the larger pipe it still works.
-    fcntl(fds[1], F_SETPIPE_SZ, 1 << 20);
+    // Room for a whole picture (1.4 MB, which the kernel rounds up to 2). Through
+    // less, the encoder reads it in parts and copies them together again. Over 1 MB
+    // takes root, and without a larger pipe it still works.
+    if (fcntl(fds[1], F_SETPIPE_SZ, (int)this->nv12_size) < 0) {
+        fcntl(fds[1], F_SETPIPE_SZ, 1 << 20);
+    }
     // Only our end: an encoder that stops reading must not hold this thread.
     fcntl(fds[1], F_SETFL, fcntl(fds[1], F_GETFL) | O_NONBLOCK);
     if (this->audio != NULL && pipe2(audio_fds, O_CLOEXEC) != 0) {
@@ -351,6 +398,12 @@ static int encoder_open(replay_state_t* this)
             close(fd);
         }
         signal(SIGPIPE, SIG_DFL);
+        // GStreamer allocates every picture anew. In a 32-bit program glibc gets
+        // anything over 512 kB from the kernel and gives it back each time: 1,400 page
+        // faults per picture on a B4. This makes it keep that memory.
+        setenv("MALLOC_MMAP_MAX_", "0", 1);
+        setenv("MALLOC_TRIM_THRESHOLD_", "67108864", 1);
+        setenv("MALLOC_ARENA_MAX", "1", 1); // the others cannot hold a picture
         execl("/bin/sh", "sh", "-c", this->pipeline, (char*)NULL);
         _exit(127);
     }
@@ -397,33 +450,6 @@ static int write_picture(replay_state_t* this, const uint8_t* buf, size_t len)
     return 0;
 }
 
-enum ui_coverage { UI_TRANSPARENT, UI_OPAQUE, UI_MIXED };
-
-// One pass over the alpha plane per UI refresh lets us skip the blend in the
-// common cases: no UI on screen (video only) or a full-screen opaque app.
-static enum ui_coverage alpha_coverage(const uint8_t* alpha, size_t n)
-{
-    const uint8_t first = alpha[0];
-    if (first != 0 && first != 0xff) {
-        return UI_MIXED;
-    }
-    const uint32_t pattern = first ? 0xffffffffu : 0u;
-    size_t i = 0;
-    for (; i + 4 <= n; i += 4) {
-        uint32_t v;
-        memcpy(&v, alpha + i, 4);
-        if (v != pattern) {
-            return UI_MIXED;
-        }
-    }
-    for (; i < n; i++) {
-        if (alpha[i] != first) {
-            return UI_MIXED;
-        }
-    }
-    return first ? UI_OPAQUE : UI_TRANSPARENT;
-}
-
 static void* replay_run(void* data)
 {
     replay_state_t* this = (replay_state_t*)data;
@@ -467,53 +493,52 @@ static void* replay_run(void* data)
         if (this->box_seq != last_seq) {
             last_seq = this->box_seq;
             if (this->box_has_video) {
-                uint8_t* t = this->work_video;
-                this->work_video = this->box_video;
-                this->box_video = t;
+                swap_pictures(&this->work_video, &this->box_video);
                 this->box_has_video = false;
                 have_video = true;
                 new_video = true;
             }
             if (this->box_ui_new) {
-                uint8_t* t = this->work_ui;
-                this->work_ui = this->box_ui;
-                this->box_ui = t;
+                swap_pictures(&this->work_ui, &this->box_ui);
                 this->box_ui_new = false;
                 ui_dirty = true;
             }
         }
         pthread_mutex_unlock(&this->lock);
 
-        if (new_video || ui_dirty) {
-            uint64_t t0 = getticks_us();
-            if (ui_dirty) {
+        // Nothing to prepare when only something invisible changed: the video under
+        // a full-screen app, or a UI that was and stays empty.
+        const uint64_t t0 = getticks_us();
+        bool changed = new_video && !(have_ui && coverage == UI_OPAQUE);
+        if (ui_dirty) {
+            const bool was_empty = have_ui && coverage == UI_TRANSPARENT;
+            coverage = argb_coverage(this->work_ui, this->y_size);
+            if (coverage != UI_TRANSPARENT || !have_video) {
                 ARGBToNV12(this->work_ui, w * 4, this->ui_nv12, w, this->ui_nv12 + this->y_size, w, w, h);
-                ARGBExtractAlpha(this->work_ui, w * 4, this->ui_alpha, w, w, h);
-                coverage = alpha_coverage(this->ui_alpha, this->y_size);
-                ui_dirty = false;
-                have_ui = true;
             }
-            if (have_video && have_ui && coverage == UI_TRANSPARENT) {
-                memcpy(this->out, this->work_video, this->nv12_size);
-            } else if (have_ui && coverage == UI_OPAQUE) {
-                memcpy(this->out, this->ui_nv12, this->nv12_size);
-            } else if (have_video && have_ui) {
+            if (coverage == UI_MIXED) {
+                ARGBExtractAlpha(this->work_ui, w * 4, this->ui_alpha, w, w, h);
+            }
+            changed = changed || !(was_empty && coverage == UI_TRANSPARENT && have_video);
+            ui_dirty = false;
+            have_ui = true;
+        }
+        if (changed) {
+            const uint8_t* picture = this->work_video;
+            if (have_ui && (coverage == UI_OPAQUE || !have_video)) {
+                picture = this->ui_nv12;
+            } else if (have_ui && coverage == UI_MIXED) {
                 blend_plane(this->ui_nv12, w, this->work_video, w, this->ui_alpha, w, this->out, w, w, h);
                 blend_plane(this->ui_nv12 + this->y_size, w, this->work_video + this->y_size, w,
                     this->ui_alpha, w * 2, this->out + this->y_size, w, w, h / 2);
-            } else if (have_video) {
-                memcpy(this->out, this->work_video, this->nv12_size);
-            } else if (have_ui) {
-                memcpy(this->out, this->ui_nv12, this->nv12_size);
+                picture = this->out;
             }
-            have_out = have_video || have_ui;
-            if (have_out) {
-                NV12ToI420(this->out, w, this->out + this->y_size, w,
-                    this->out_i420, w,
-                    this->out_i420 + this->y_size, w / 2,
-                    this->out_i420 + this->y_size + this->y_size / 4, w / 2,
-                    w, h);
-            }
+            NV12ToI420(picture, w, picture + this->y_size, w,
+                this->out_i420, w,
+                this->out_i420 + this->y_size, w / 2,
+                this->out_i420 + this->y_size + this->y_size / 4, w / 2,
+                w, h);
+            have_out = true;
             stat_composed++;
             stat_compose_us += getticks_us() - t0;
         }
@@ -644,6 +669,8 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     this->nv12_size = this->y_size * 3 / 2;
     this->argb_size = this->y_size * 4;
 
+    this->fill_video = xmalloc(this->nv12_size);
+    this->fill_ui = xmalloc(this->argb_size);
     this->box_video = xmalloc(this->nv12_size);
     this->work_video = xmalloc(this->nv12_size);
     this->box_ui = xmalloc(this->argb_size);
@@ -652,7 +679,7 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     this->ui_alpha = xmalloc(this->y_size);
     this->out = xmalloc(this->nv12_size);
     this->out_i420 = xmalloc(this->nv12_size);
-    if (!this->box_video || !this->work_video || !this->box_ui || !this->work_ui
+    if (!this->fill_video || !this->fill_ui || !this->box_video || !this->work_video || !this->box_ui || !this->work_ui
         || !this->ui_nv12 || !this->ui_alpha || !this->out || !this->out_i420) {
         replay_stop(this);
         return NULL;
@@ -721,6 +748,9 @@ void replay_stop(replay_state_t* this)
         pthread_cond_destroy(&this->cond);
     }
     replay_audio_stop(this->audio);
+    free(this->fill_video);
+    free(this->fill_ui);
+    free(this->argb_scratch);
     free(this->box_video);
     free(this->work_video);
     free(this->box_ui);

@@ -175,7 +175,8 @@ Measured on the TV, with the recorder, sound and lights running. The first two r
 - Through the save button's server: an answer after 0.15 s, and the clip (49 s) ready after 4 s.
 - On a computer, `ts2mp4.py` was not slower than `ffmpeg -c copy` (0.13 s and 0.12 s), so another
   language would not make saving faster.
-- Not measured: the memory of the preloaded app, and why `gst-launch` needs 60% of a core.
+- Not measured: the memory of the preloaded app, and why `gst-launch` needs 60% of a core
+  (measured [later](#update-2026-12-31-where-the-cpu-goes)).
 
 ## Update 2026-12-19: the countdown on the card
 
@@ -205,3 +206,48 @@ On the OLED65B4AUA, webOS 10.3.2, with lights on:
   had not rebooted, and recording and lights came back by themselves.
 - The newest segment is empty until GStreamer first writes to it, so its start time cannot be
   read then.
+
+## Update 2026-12-31: where the CPU goes
+
+On the OLED65B4AUA, webOS 10.3.2, recording with lights while Chromium played a 720p video. 15 s
+samples, in percent of one core:
+
+| | |
+| --- | --- |
+| Recorder and `gst-launch` together | about 115% |
+| `gst-launch`: reading pictures from the pipe | 26%, of which 23% in the kernel |
+| `gst-launch`: `videoconvert` and `rvscale` | 30% |
+| `gst-launch`: `rvenc` | 1% |
+
+- The encoder itself costs almost nothing, so a lower bitrate would not help.
+- Reading took 2.6 reads and 1,382 page faults per picture, and converting another 483. A picture is
+  337 pages. It did not fit the 1 MB pipe, so GStreamer copied the parts together, and glibc gets
+  anything over 512 kB from the kernel each time in a 32-bit program.
+- With a 2 MB pipe and glibc keeping its memory, the same steps in a 32-bit ARM container (glibc 2.36,
+  GStreamer 1.22, no `rvscale` or `rvenc`) went from 1,060 to 55 page faults per picture.
+- The recorder swaps pictures between its threads now, where it copied them up to three times.
+  `tests/replay_bench.c` on an ARM computer, percent of one core, two runs each: video only 5.8 to
+  3.6, a full-screen app 5.8 to 4.4, UI over part of the video 5.5 to 5.0.
+- On the TV, 40 s each, minutes apart, with the same live video at 30 fps in a Chromium window:
+
+  | | Before | After |
+  | --- | --- | --- |
+  | Recorder | 61% of a core | 54% |
+  | `gst-launch` | 69% | 45% |
+  | Page faults per second, `gst-launch` | 41,400 | 10,700 |
+  | Whole TV busy | 75% | 64% |
+  | Memory, recorder and `gst-launch` | 23 and 12 MB | 26 and 17 MB |
+
+  Lights and clips stayed at 30 fps. The minute recorded after it had 1,800 evenly spaced pictures and
+  sound. Not tried with it: HDMI, standby, and hours of use.
+- What is left of `gst-launch` is mostly `videoconvert` and `rvscale` (28%), and of the recorder one
+  thread at 25%.
+- `com.webos.service.videooutput/getStatus` says `connected` for a video in a Chromium window that is
+  not full screen.
+
+### Do not use the TV's own screen encoder
+
+`libhal_venc` (`HAL_VENC_*`) can encode the screen without any copying, and
+[webos-jetkvm](https://github.com/sundermann/webos-jetkvm) uses it on some Realtek TVs. Tried once here,
+with the recorder stopped and a video playing: `Open`, `Connect`, `SetParam` and
+`RegisterEncoderCallback` returned 0, and `HAL_VENC_Start` froze the whole TV until it was restarted.
