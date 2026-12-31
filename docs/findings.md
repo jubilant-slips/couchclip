@@ -175,7 +175,8 @@ Measured on the TV, with the recorder, sound and lights running. The first two r
 - Through the save button's server: an answer after 0.15 s, and the clip (49 s) ready after 4 s.
 - On a computer, `ts2mp4.py` was not slower than `ffmpeg -c copy` (0.13 s and 0.12 s), so another
   language would not make saving faster.
-- Not measured: the memory of the preloaded app, and why `gst-launch` needs 60% of a core.
+- Not measured: the memory of the preloaded app, and why `gst-launch` needs 60% of a core
+  (measured [later](#update-2026-12-31-where-the-cpu-goes)).
 
 ## Update 2026-12-19: the countdown on the card
 
@@ -205,3 +206,101 @@ On the OLED65B4AUA, webOS 10.3.2, with lights on:
   had not rebooted, and recording and lights came back by themselves.
 - The newest segment is empty until GStreamer first writes to it, so its start time cannot be
   read then.
+
+## Update 2026-12-31: where the CPU goes
+
+On the OLED65B4AUA, webOS 10.3.2, recording with lights while Chromium played a 720p video. 15 s
+samples, in percent of one core:
+
+| | |
+| --- | --- |
+| Recorder and `gst-launch` together | about 115% |
+| `gst-launch`: reading pictures from the pipe | 26%, of which 23% in the kernel |
+| `gst-launch`: `videoconvert` and `rvscale` | 30% |
+| `gst-launch`: `rvenc` | 1% |
+
+- The encoder itself costs almost nothing, so a lower bitrate would not help.
+- Reading took 2.6 reads and 1,382 page faults per picture, and converting another 483. A picture is
+  337 pages. It did not fit the 1 MB pipe, so GStreamer copied the parts together, and glibc gets
+  anything over 512 kB from the kernel each time in a 32-bit program.
+- With a 2 MB pipe and glibc keeping its memory, the same steps in a 32-bit ARM container (glibc 2.36,
+  GStreamer 1.22, no `rvscale` or `rvenc`) went from 1,060 to 55 page faults per picture.
+- The recorder swaps pictures between its threads now, where it copied them up to three times.
+  `tests/replay_bench.c` on an ARM computer, percent of one core, two runs each: video only 5.8 to
+  3.6, a full-screen app 5.8 to 4.4, UI over part of the video 5.5 to 5.0.
+- On the TV, 40 s each, minutes apart, with the same live video at 30 fps in a Chromium window:
+
+  | | Before | After |
+  | --- | --- | --- |
+  | Recorder | 61% of a core | 54% |
+  | `gst-launch` | 69% | 45% |
+  | Page faults per second, `gst-launch` | 41,400 | 10,700 |
+  | Whole TV busy | 75% | 64% |
+  | Memory, recorder and `gst-launch` | 23 and 12 MB | 26 and 17 MB |
+
+  Lights and clips stayed at 30 fps. The minute recorded after it had 1,800 evenly spaced pictures and
+  sound. Not tried with it: HDMI, standby, and hours of use.
+- What is left of `gst-launch` is mostly `videoconvert` and `rvscale` (28%), and of the recorder one
+  thread at 25%.
+- By thread, 15 s, percent of one core: `queue0` (`videoconvert` and `rvscale`) 30, capture 25,
+  AAC 18, waiting for the next picture 11, blending and writing 9.
+- `com.webos.service.videooutput/getStatus` says `connected` for a video in a Chromium window that is
+  not full screen.
+
+### Four more savings
+
+On the same TV after a restart, 40 s each, a minute apart, with the same 720p test video in a Chromium window
+and a UI that stood still:
+
+| | Before | After |
+| --- | --- | --- |
+| Recorder and `gst-launch` | 104% of a core | 52% |
+| `queue0` (`videoconvert` and `rvscale`) | 27% | 6% |
+| Capture | 23% | 10% |
+| AAC | 10% | 6% |
+| Waiting for the next picture | 11% | 3% |
+| Blending and writing | 14% | 7% |
+
+On the Home screen, without video, it took 41%. Lights and clips stayed at 30 fps. 40 s of the recording had
+1,200 evenly spaced pictures with the right colours and UI, and sound; the change from Chromium to Home
+was clean. Not tried: a UI that keeps moving, and hours of use.
+
+- **HDMI:** a PS5 at 2560x1440, 60 Hz, HDR10 took 47%. A minute of the recording had 1,800 evenly spaced
+  pictures, and sound. Capture restarted at the switch to HDMI and was back in about 2 s.
+- **Standby:** after about a minute suspended, recording, UI capture and lights came back within 5 s of waking,
+  in the same process. Video and sound followed once something played.
+- While Chromium started a video after that, up to 15 s of the recording had repeated pictures. Not
+  compared with the version before.
+- **HDR clips are dark and flat.** The recorder has no HDR conversion, and had none before. HyperHDR corrects
+  the colours for the lights only.
+
+- **NV12 without conversion.** `rvscale` scales in hardware and takes only DMA memory: its library has
+  the message `non-dma in src buf`. `rawvideoparse` hands on ordinary memory, which is why NV12 encoded
+  as noise. `videoconvert` takes the memory that `rvscale` offers, so it is needed for the copy, not
+  for the conversion. The TV has no `liborc`, so converting is slow. With NV12 on both sides and
+  another transfer function in the output caps, it copies through its fast path. Checked with the TV's
+  own GStreamer in an emulated container: every byte the same. On an ARM computer without ORC, 1.3 ms
+  per picture became 0.07. `rvenc` writes no colour information either way.
+- **`aac_coder=fast`.** The default, `twoloop`, took about 1.6 times the CPU over seven samples at
+  160 kbps, and three times with the TV's `libavcodec`, emulated. The result was closer to the
+  original in all seven (SDR, which is not the same as how it sounds), at about the same size.
+- **Waiting for a picture** asked the driver every millisecond. It now sleeps through three quarters of
+  the usual time between pictures first: about 290 times a second at 30 fps, and as quick to notice.
+- **A UI that stays the same** is no longer copied. One row in 8 is compared, others each time, so
+  a change of 8 rows shows at once and a smaller one within 8 grabs (0.8 s). Every 5 s it is copied
+  even so. While the UI keeps changing, this saves nothing.
+
+### A crash can lock the graphics engine
+
+A test build that crashed about a second after each start, 15 times in a row, left the TV's graphics engine
+locked by a process that was gone (`[SE]GET Command Queue FAIL` in `dmesg`). Until the TV is
+restarted, `HAL_GAL_Init` fails, so clips and lights have the video without the UI. The capture
+library used a function of the recorder by a C++ name that nobody has. `scripts/check_backends.py`
+checks for that in every build now.
+
+### Do not use the TV's own screen encoder
+
+`libhal_venc` (`HAL_VENC_*`) can encode the screen without any copying, and
+[webos-jetkvm](https://github.com/sundermann/webos-jetkvm) uses it on some Realtek TVs. Tried once here,
+with the recorder stopped and a video playing: `Open`, `Connect`, `SetParam` and
+`RegisterEncoderCallback` returned 0, and `HAL_VENC_Start` froze the whole TV until it was restarted.

@@ -39,7 +39,52 @@ static void borrow_frame(frame_info_t* output, const frame_info_t* input)
     *output = *input;
 }
 
+#define UI_SAME_STEP 8 // rows between those compared
+#define UI_SAME_MAX 50 // grabs (5 s) after which the UI is copied even so
+
+// Whether a UI picture looks like the last one copied. Reading graphics memory is slow, so
+// this reads one row in 8, others each time: a change of 8 rows shows at once, and a
+// smaller one that stays within 8 grabs.
+static bool ui_same(const frame_info_t* grabbed, const frame_info_t* last, unsigned round)
+{
+    static const uint8_t order[UI_SAME_STEP] = { 0, 4, 2, 6, 1, 5, 3, 7 };
+    if (last->pixel_format != PIXFMT_ARGB || last->width != grabbed->width || last->height != grabbed->height) {
+        return false;
+    }
+    uint8_t part[1024];
+    const int row = grabbed->width * 4;
+    for (int y = order[round % UI_SAME_STEP]; y < grabbed->height; y += UI_SAME_STEP) {
+        const uint8_t* now = grabbed->planes[0].buffer + (size_t)y * grabbed->planes[0].stride;
+        const uint8_t* before = last->planes[0].buffer + (size_t)y * last->planes[0].stride;
+        for (int x = 0; x < row; x += (int)sizeof(part)) {
+            const int n = row - x < (int)sizeof(part) ? row - x : (int)sizeof(part);
+            // Copied first: memcmp() reads such memory in small steps.
+            CopyPlane(now + x, n, part, n, n, 1);
+            if (memcmp(part, before + x, (size_t)n) != 0) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 // Points `frame` at a tightly packed ARGB or NV12 picture in `buffer`.
+static void point_frame(frame_info_t* frame, uint8_t* buffer, pixel_format_t format, int width, int height)
+{
+    memset(frame, 0, sizeof(*frame));
+    frame->pixel_format = format;
+    frame->width = width;
+    frame->height = height;
+    frame->planes[0].buffer = buffer;
+    if (format == PIXFMT_ARGB) {
+        frame->planes[0].stride = width * 4;
+    } else {
+        frame->planes[0].stride = width;
+        frame->planes[1].buffer = buffer + (size_t)width * height;
+        frame->planes[1].stride = width;
+    }
+}
+
 static bool layout_frame(frame_info_t* frame, uint8_t** buffer, size_t* capacity, pixel_format_t format, int width, int height)
 {
     const size_t pixels = (size_t)width * height;
@@ -47,24 +92,24 @@ static bool layout_frame(frame_info_t* frame, uint8_t** buffer, size_t* capacity
     if (reserve_buffer(buffer, capacity, format == PIXFMT_ARGB ? pixels * 4 : pixels * 3 / 2) != 0) {
         return false;
     }
-    memset(frame, 0, sizeof(*frame));
-    frame->pixel_format = format;
-    frame->width = width;
-    frame->height = height;
-    frame->planes[0].buffer = *buffer;
-    if (format == PIXFMT_ARGB) {
-        frame->planes[0].stride = width * 4;
-    } else {
-        frame->planes[0].stride = width;
-        frame->planes[1].buffer = *buffer + pixels;
-        frame->planes[1].stride = width;
-    }
+    point_frame(frame, *buffer, format, width, height);
     return true;
 }
 
-static bool copy_frame(frame_info_t* dst, uint8_t** buffer, size_t* capacity, const frame_info_t* src)
+// The same in the recorder's own memory if it can take this size, which saves it a copy.
+static bool layout_recorded(frame_info_t* frame, uint8_t** buffer, size_t* capacity, replay_state_t* replay, const frame_info_t* src)
 {
-    if (!layout_frame(dst, buffer, capacity, src->pixel_format, src->width, src->height)) {
+    uint8_t* slot = replay_picture_buffer(replay, src->pixel_format, src->width, src->height);
+    if (slot != NULL) {
+        point_frame(frame, slot, src->pixel_format, src->width, src->height);
+        return true;
+    }
+    return layout_frame(frame, buffer, capacity, src->pixel_format, src->width, src->height);
+}
+
+static bool copy_recorded(frame_info_t* dst, uint8_t** buffer, size_t* capacity, replay_state_t* replay, const frame_info_t* src)
+{
+    if (!layout_recorded(dst, buffer, capacity, replay, src)) {
         return false;
     }
     const int row = src->pixel_format == PIXFMT_ARGB ? src->width * 4 : src->width;
@@ -231,6 +276,7 @@ void* unicapture_run(void* data)
     // Replay: full-size copies of both layers and their ambient-size versions.
     frame_info_t ui_held = { PIXFMT_INVALID }; // grabbed, not completely copied yet
     int ui_rows = 0; // rows of it copied so far
+    unsigned ui_round = 0, ui_sames = 0; // grabs, and those in a row that were like the last copy
     frame_info_t ui_copy = { PIXFMT_INVALID };
     frame_info_t ui_small = { PIXFMT_INVALID };
     uint8_t *ui_copy_buf = NULL, *ui_small_buf = NULL, *video_copy_buf = NULL, *video_small_buf = NULL;
@@ -340,8 +386,16 @@ void* unicapture_run(void* data)
                 borrow_frame(&ui_held, &ui_raw);
                 ui_raw.pixel_format = PIXFMT_INVALID;
                 ui_rows = 0;
-                if (!layout_frame(&ui_copy, &ui_copy_buf, &ui_copy_capacity, PIXFMT_ARGB, ui_held.width, ui_held.height)) {
-                    ui_rows = ui_held.height;
+                ui_round++;
+                if (ui_small.pixel_format != PIXFMT_INVALID && ui_sames < UI_SAME_MAX && ui_same(&ui_held, &ui_copy, ui_round)) {
+                    ui_sames++;
+                    ui_capture->release_frame(ui_capture->state, &ui_held);
+                    ui_held.pixel_format = PIXFMT_INVALID;
+                } else {
+                    ui_sames = 0;
+                    if (!layout_recorded(&ui_copy, &ui_copy_buf, &ui_copy_capacity, this->replay, &ui_held)) {
+                        ui_rows = ui_held.height;
+                    }
                 }
             }
             bool new_ui = false;
@@ -365,7 +419,7 @@ void* unicapture_run(void* data)
             }
             const uint64_t ui_copied = getticks_us();
             if (video_raw.pixel_format == PIXFMT_YUV420_SEMI_PLANAR) {
-                copy_frame(&video_frame, &video_copy_buf, &video_copy_capacity, &video_raw);
+                copy_recorded(&video_frame, &video_copy_buf, &video_copy_capacity, this->replay, &video_raw);
             }
             const uint64_t video_copied = getticks_us();
 

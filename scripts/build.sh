@@ -19,6 +19,8 @@ cmake -S capture -B "$BUILD" -DCMAKE_BUILD_TYPE=Release \
     -DCOUCHCLIP_VERSION="$VERSION"
 cmake --build "$BUILD" -j"$(nproc)"
 
+python3 -B scripts/check_backends.py "$BUILD"
+
 NAME="couchclip-$VERSION"
 [ "${PICCAP:-OFF}" = OFF ] || NAME="couchclip-piccap-$VERSION"
 PKG="dist/$NAME"

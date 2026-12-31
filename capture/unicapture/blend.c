@@ -1,4 +1,26 @@
 #include "blend.h"
+#include <string.h>
+
+enum ui_coverage argb_coverage(const uint8_t* argb, size_t pixels)
+{
+    uint32_t all = 0xffffffffu, any = 0;
+    while (pixels > 0) {
+        // Blocks without a way out, so that the compiler can use NEON.
+        const size_t n = pixels < 1024 ? pixels : 1024;
+        for (size_t i = 0; i < n; i++) {
+            uint32_t v;
+            memcpy(&v, argb + i * 4, 4);
+            all &= v;
+            any |= v;
+        }
+        if ((any >> 24) != 0 && (all >> 24) != 0xff) {
+            return UI_MIXED;
+        }
+        argb += n * 4;
+        pixels -= n;
+    }
+    return (any >> 24) != 0 ? UI_OPAQUE : UI_TRANSPARENT;
+}
 
 #ifdef __ARM_NEON
 #include <arm_neon.h>

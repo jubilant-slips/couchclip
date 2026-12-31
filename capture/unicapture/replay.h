@@ -10,8 +10,8 @@
  * and writes short MPEG-TS segments to a RAM-backed directory. Saving a clip
  * is done out of process (see tools/couchclip-save.sh).
  *
- * The capture thread never waits for the replay thread: offers only copy into
- * a single-slot mailbox and overwrite whatever was not picked up yet, so the
+ * The capture thread never waits for the replay thread: offers go into a
+ * single-slot mailbox and replace whatever was not picked up yet, so the
  * ambient-light path keeps its frame rate even if replay falls behind.
  */
 
@@ -53,6 +53,12 @@ extern "C" {
 // Returns NULL on failure. Starts the replay thread and the encoder child.
 replay_state_t* replay_start(const replay_config_t* config);
 void replay_stop(replay_state_t* replay);
+
+// Where the capture thread can put the next video (NV12) or UI (ARGB) picture of this
+// size, tightly packed, so that offering it needs no copy. NULL if it has to be scaled.
+// Once offered, it may still be read until the next offer of its kind, but no longer
+// written: ask again for the next picture.
+uint8_t* replay_picture_buffer(replay_state_t* replay, pixel_format_t format, int width, int height);
 
 // Called from the capture thread with the frames it just acquired. Either may
 // be NULL or have PIXFMT_INVALID. Never blocks on the encoder.
