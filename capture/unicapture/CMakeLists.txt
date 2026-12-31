@@ -2,6 +2,7 @@ add_library(unicapture STATIC
         unicapture.c
         blend.c
         converter.c
+        hdr.c
         rate_check.c
         replay.c
         replay_audio.c

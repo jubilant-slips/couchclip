@@ -38,6 +38,12 @@ int main(void)
         blend_plane(t, STRIDE, b, STRIDE, f, STRIDE * 2, x, STRIDE, width, ROWS);
         BlendPlane(t, STRIDE, b, STRIDE, f, STRIDE * 2, y, STRIDE, width, ROWS);
         assert(memcmp(x, y, sizeof(x)) == 0); // also nothing written past the width
+
+        memcpy(x, b, sizeof(x)); // over the picture itself
+        blend_plane(t, STRIDE, x, STRIDE, f, STRIDE * 2, x, STRIDE, width, ROWS);
+        for (int row = 0; row < ROWS; row++) {
+            assert(memcmp(x + row * STRIDE, y + row * STRIDE, (size_t)width) == 0);
+        }
     }
 
     // Coverage: colours do not matter, and one odd pixel anywhere is found.

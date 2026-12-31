@@ -64,6 +64,10 @@ uint8_t* replay_picture_buffer(replay_state_t* replay, pixel_format_t format, in
 // be NULL or have PIXFMT_INVALID. Never blocks on the encoder.
 void replay_offer(replay_state_t* replay, const frame_info_t* video, const frame_info_t* ui);
 
+// Whether the TV shows video in HDR now. Its pictures are then made to look right on an
+// ordinary screen. Off at the start; may be called from any thread.
+void replay_set_hdr(replay_state_t* replay, bool hdr);
+
 void replay_get_status(replay_state_t* replay, replay_status_t* status);
 
 // Builds the default gst-launch command line into out. Exposed for tests.

@@ -8,6 +8,7 @@ The details behind the [README](../README.md). What was measured on the TV is in
 - [The button, the card and the phone page](#the-button-the-card-and-the-phone-page)
 - [Settings](#settings)
 - [SSH key](#ssh-key)
+- [HDR](#hdr)
 - [Sound](#sound)
 - [Tested TVs](#tested-tvs)
 - [Status](#status)
@@ -133,7 +134,8 @@ Setting it up sets `"replay": true` and `"autostart": true`. Other keys, with de
 4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
 3 (refresh the UI layer every N frames), `replay-dir` `/tmp/couchclip`,
 `replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
-`gst-launch` override; it gets NV12 pictures on its standard input).
+`gst-launch` override; it gets NV12 pictures on its standard input), `replay-hdr` true
+([HDR](#hdr) made to look right on an ordinary screen).
 
 The `rvenc` encoder on the B4 refuses anything above 1280x720 at 30 fps. Measured
 next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
@@ -164,6 +166,18 @@ keep their last colours for that moment. This runs only with `libvtcapture`.
 The engine can only open `libvtcapture` when it runs as an installed service that
 Homebrew Channel has elevated; from `/tmp`, for example, it cannot capture the
 video layer.
+
+## HDR
+
+Clips are always SDR, so that they look the same in every app and on every phone. While the TV shows
+video in HDR, the recorder brightens each picture before the menus, which are SDR, go over it
+(`unicapture/hdr.c`). So clips that go from SDR to HDR, menus, and Watch live need nothing else. For SDR it
+does nothing. The lights get the picture as it was captured, and HyperHDR corrects that by itself.
+
+The curve fits what was [measured on a B4](findings.md#update-2026-12-31-hdr) with an HDR10 test video,
+and a clip of a PS5 looked right. HLG, Dolby Vision and other models may need another one. If HDR clips look
+too bright or pale on your TV, set `"replay-hdr": false`, restart the TV, and
+[tell us](https://github.com/jubilant-slips/couchclip/issues/new/choose).
 
 ## SSH key
 
@@ -311,6 +325,7 @@ Outputs: `build/hyperion-webos` and `build/lib*_backend.so`.
 | `tests/app_test.py`, `tests/setup_test.py`, `tests/report_test.py` | Tests of the clip server, the installer and the report (need Docker) |
 | `tests/ts2mp4_test.py` | Test of the MP4 converter: the same clip from parts as from one file, and its memory |
 | `tests/blend_test.c` | Host test that the NEON blending gives what libyuv gives. Only an ARM computer tests the NEON code |
+| `tests/hdr_test.c` | Host test of the HDR correction: its curve, every pixel value, and greys measured on a TV |
 | `tests/log_test.c` | Host test of the recorder's own log |
 | `tests/capture_test.c` | Host test of the capture loop, with and without lights, and of restarting the video capture. `tests/run.sh tsan` runs it under ThreadSanitizer |
 | `tests/tv-live-test.sh` | Run a build on the TV in PicCap's place for a while, then restart PicCap |

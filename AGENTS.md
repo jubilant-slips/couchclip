@@ -77,6 +77,7 @@ logs do not survive that. It saves `couchclip-report-DATE.txt` in the current fo
 | No picture but the menus are there, or the reverse | One of the two capture libraries does not work on this model | Report it: this is per model |
 | Phone: "The TV did not turn off" | The TV refused standby, and was still on afterwards | `turn off:` in the clip server log has its answer. The remote still works |
 | Clip without sound | Nothing was playing, the TV's device is not known, or another program has it | `soundDevice` and `soundHeard` in the report, then the sound recorder log. An older `replay-audio` or `replay-audio-device` in the settings still counts |
+| Clips of HDR video too bright or pale | The correction was measured on one model, with HDR10 | `"replay-hdr": false` in the settings, and report the model. See [HDR](docs/reference.md#hdr) |
 | Silent only in Chrome | The TV has no `libavcodec.so.59`, so the sound is AC-3 | Nothing to fix. It plays in VLC |
 | Phone cannot open the link | Other network, guest Wi-Fi, or a new TV address | Same Wi-Fi, and a fixed address in the router |
 | The certificate warning is back | The TV's address changed, or about two years passed | Accept it again. Give the TV a fixed address |

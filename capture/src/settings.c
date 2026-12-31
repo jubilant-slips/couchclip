@@ -38,6 +38,7 @@ void settings_init(settings_t* settings)
     settings->replay_dir = strdup("/tmp/couchclip");
     settings->replay_encoder_opts = strdup("");
     settings->replay_pipeline = strdup("");
+    settings->replay_hdr = true;
     // Only devices known to carry the TV's sound are tried (sound_device.h).
     settings->replay_audio = true;
     settings->replay_audio_device = strdup("auto");
@@ -131,6 +132,8 @@ int settings_load_json(settings_t* settings, jvalue_ref source)
     load_string(source, "replay-dir", &settings->replay_dir);
     load_string(source, "replay-encoder-opts", &settings->replay_encoder_opts);
     load_string(source, "replay-pipeline", &settings->replay_pipeline);
+    if ((value = jobject_get(source, j_cstr_to_buffer("replay-hdr"))) && jis_boolean(value))
+        jboolean_get(value, &settings->replay_hdr);
     if ((value = jobject_get(source, j_cstr_to_buffer("replay-audio"))) && jis_boolean(value))
         jboolean_get(value, &settings->replay_audio);
     load_string(source, "replay-audio-device", &settings->replay_audio_device);
@@ -176,6 +179,7 @@ int settings_save_json(settings_t* settings, jvalue_ref target)
     jobject_set(target, j_cstr_to_buffer("replay-dir"), jstring_create(settings->replay_dir));
     jobject_set(target, j_cstr_to_buffer("replay-encoder-opts"), jstring_create(settings->replay_encoder_opts));
     jobject_set(target, j_cstr_to_buffer("replay-pipeline"), jstring_create(settings->replay_pipeline));
+    jobject_set(target, j_cstr_to_buffer("replay-hdr"), jboolean_create(settings->replay_hdr));
     jobject_set(target, j_cstr_to_buffer("replay-audio"), jboolean_create(settings->replay_audio));
     jobject_set(target, j_cstr_to_buffer("replay-audio-device"), jstring_create(settings->replay_audio_device));
     jobject_set(target, j_cstr_to_buffer("replay-audio-codec"), jstring_create(settings->replay_audio_codec));

@@ -19,6 +19,7 @@ typedef struct {
 
     unicapture_state_t unicapture;
     replay_state_t* replay;
+    bool hdr; // the TV shows HDR now; it only tells when that changes
 
     settings_t* settings;
 

@@ -5,6 +5,7 @@
 // Pictures are copied once and the UI is offered with every third, as unicapture.c does.
 //
 // usage: replay_bench DIR WIDTH HEIGHT FPS SECONDS video|mixed|app encode|discard [AUDIO_DEVICE]
+// With HDR=1 in the environment, as for an HDR video.
 #include "replay.h"
 #include "utils.h"
 #include <assert.h>
@@ -69,6 +70,7 @@ int main(int argc, char** argv)
 
     replay_state_t* r = replay_start(&cfg);
     assert(r);
+    replay_set_hdr(r, getenv("HDR") != NULL);
     const uint64_t start = getticks_us();
     const uint64_t total = strtoull(argv[5], NULL, 10) * (uint64_t)fps;
     uint64_t busy = 0, offered = 0;
