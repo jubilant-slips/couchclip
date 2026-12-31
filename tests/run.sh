@@ -10,6 +10,7 @@ $CC -o "$T/host" tests/replay_host_test.c $SRC -lyuv -lpthread -lm -ldl
 $CC -DPCM_LIST='getenv("FAKE_PCM")' -DQUIET_US=6000000 -o "$T/av" tests/replay_av_test.c $SRC -lyuv -lpthread -lm -ldl
 $CC -o "$T/blend" tests/blend_test.c capture/unicapture/blend.c -lyuv
 $CC -o "$T/sound" tests/sound_device_test.c capture/unicapture/sound_device.c
+$CC -o "$T/timer" tests/frame_timer_test.c
 $CC -o "$T/rate" tests/rate_check_test.c capture/unicapture/rate_check.c
 $CC -Wno-format -fsanitize=address -o "$T/capture" tests/capture_test.c capture/unicapture/unicapture.c capture/unicapture/converter.c capture/unicapture/blend.c \
     capture/unicapture/rate_check.c capture/src/utils.c tests/host_log.c -lyuv -lpthread -lm -ldl
@@ -24,6 +25,7 @@ if [ "${1:-all}" = tsan ]; then
     exit
 fi
 "$T/rate"
+"$T/timer"
 "$T/sound"
 "$T/log"
 "$T/blend"

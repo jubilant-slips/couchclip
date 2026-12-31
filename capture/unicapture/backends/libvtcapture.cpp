@@ -6,11 +6,13 @@
 #include <fcntl.h>
 #include <sys/ioctl.h> //ioctl
 
+#include "frame_timer.h"
 #include "log.h"
 #include "quirks.h"
 #include "unicapture.h"
 
 extern "C" {
+#include "utils.h" // C functions of the recorder: outside this block they would not be found
 #include <vtcapture/vtCaptureApi_c.h>
 
 #define FCI_MAGIC 'Z'
@@ -28,6 +30,7 @@ typedef struct _vtcapture_backend_state {
     bool buff_valid;
     bool terminate;
     bool quirk_force_capture;
+    frame_timer_t timer;
 } vtcapture_backend_state_t;
 
 enum _vtcapture_dump_location {
@@ -263,6 +266,11 @@ int capture_wait(void* state)
     uint32_t attempt_count = 0;
     int ret = 0;
 
+    const uint64_t early = frame_timer_sleep(&self->timer, getticks_us());
+    if (early > 0) {
+        usleep(early);
+    }
+
     // wait until buffer address changed
     while (!self->terminate) {
         if ((ret = vtCapture_currentCaptureBuffInfo(self->driver, &self->buff)) == 17) {
@@ -310,6 +318,7 @@ int capture_wait(void* state)
         usleep(1000);
     }
 
+    frame_timer_arrived(&self->timer, getticks_us());
     self->curr_buff = self->buff.start_addr0;
     self->buff_valid = true;
 

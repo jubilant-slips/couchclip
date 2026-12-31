@@ -33,6 +33,7 @@ static struct {
     void (*frame_free)(AVFrame**);
     int (*frame_get_buffer)(AVFrame*, int);
     int (*frame_make_writable)(AVFrame*);
+    int (*opt_set)(void*, const char*, const char*, int);
 } av;
 static pthread_once_t av_once = PTHREAD_ONCE_INIT;
 
@@ -70,6 +71,7 @@ static void load_av(void)
     SYM(util, frame_free, "av_frame_free");
     SYM(util, frame_get_buffer, "av_frame_get_buffer");
     SYM(util, frame_make_writable, "av_frame_make_writable");
+    SYM(util, opt_set, "av_opt_set");
 #undef SYM
     av.loaded = true;
 }
@@ -111,6 +113,9 @@ replay_aac_t* replay_aac_open(int bitrate)
     this->frame->channels = REPLAY_AUDIO_CHANNELS;
     this->frame->channel_layout = AV_CH_LAYOUT_STEREO;
 #endif
+    // The default, twoloop, takes about 1.6 times the CPU, and is meant for low bitrates.
+    // Without this option, the default still works.
+    av.opt_set(this->ctx->priv_data, "aac_coder", "fast", 0);
     if (av.open2(this->ctx, codec, NULL) < 0 || this->ctx->frame_size != REPLAY_AAC_FRAMES
         || av.frame_get_buffer(this->frame, 0) < 0) {
         WARN("replay audio: the AAC encoder did not open");

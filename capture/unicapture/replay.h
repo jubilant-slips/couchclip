@@ -56,8 +56,8 @@ void replay_stop(replay_state_t* replay);
 
 // Where the capture thread can put the next video (NV12) or UI (ARGB) picture of this
 // size, tightly packed, so that offering it needs no copy. NULL if it has to be scaled.
-// Once offered, it may still be read until the next offer, but no longer written:
-// ask again for the next picture.
+// Once offered, it may still be read until the next offer of its kind, but no longer
+// written: ask again for the next picture.
 uint8_t* replay_picture_buffer(replay_state_t* replay, pixel_format_t format, int width, int height);
 
 // Called from the capture thread with the frames it just acquired. Either may

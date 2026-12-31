@@ -242,8 +242,52 @@ samples, in percent of one core:
   sound. Not tried with it: HDMI, standby, and hours of use.
 - What is left of `gst-launch` is mostly `videoconvert` and `rvscale` (28%), and of the recorder one
   thread at 25%.
+- By thread, 15 s, percent of one core: `queue0` (`videoconvert` and `rvscale`) 30, capture 25,
+  AAC 18, waiting for the next picture 11, blending and writing 9.
 - `com.webos.service.videooutput/getStatus` says `connected` for a video in a Chromium window that is
   not full screen.
+
+### Four more savings
+
+On the same TV after a restart, 40 s each, a minute apart, with the same 720p test video in a Chromium window
+and a UI that stood still:
+
+| | Before | After |
+| --- | --- | --- |
+| Recorder and `gst-launch` | 104% of a core | 52% |
+| `queue0` (`videoconvert` and `rvscale`) | 27% | 6% |
+| Capture | 23% | 10% |
+| AAC | 10% | 6% |
+| Waiting for the next picture | 11% | 3% |
+| Blending and writing | 14% | 7% |
+
+On the Home screen, without video, it took 41%. Lights and clips stayed at 30 fps. 40 s of the recording had
+1,200 evenly spaced pictures with the right colours and UI, and sound; the change from Chromium to Home
+was clean. Not tried: HDMI, standby, a UI that keeps moving, and hours of use.
+
+- **NV12 without conversion.** `rvscale` scales in hardware and takes only DMA memory: its library has
+  the message `non-dma in src buf`. `rawvideoparse` hands on ordinary memory, which is why NV12 encoded
+  as noise. `videoconvert` takes the memory that `rvscale` offers, so it is needed for the copy, not
+  for the conversion. The TV has no `liborc`, so converting is slow. With NV12 on both sides and
+  another transfer function in the output caps, it copies through its fast path. Checked with the TV's
+  own GStreamer in an emulated container: every byte the same. On an ARM computer without ORC, 1.3 ms
+  per picture became 0.07. `rvenc` writes no colour information either way.
+- **`aac_coder=fast`.** The default, `twoloop`, took about 1.6 times the CPU over seven samples at
+  160 kbps, and three times with the TV's `libavcodec`, emulated. The result was closer to the
+  original in all seven (SDR, which is not the same as how it sounds), at about the same size.
+- **Waiting for a picture** asked the driver every millisecond. It now sleeps through three quarters of
+  the usual time between pictures first: about 290 times a second at 30 fps, and as quick to notice.
+- **A UI that stays the same** is no longer copied. One row in 8 is compared, others each time, so
+  a change of 8 rows shows at once and a smaller one within 8 grabs (0.8 s). Every 5 s it is copied
+  even so. While the UI keeps changing, this saves nothing.
+
+### A crash can lock the graphics engine
+
+A test build that crashed about a second after each start, 15 times in a row, left the TV's graphics engine
+locked by a process that was gone (`[SE]GET Command Queue FAIL` in `dmesg`). Until the TV is
+restarted, `HAL_GAL_Init` fails, so clips and lights have the video without the UI. The capture
+library used a function of the recorder by a C++ name that nobody has. `scripts/check_backends.py`
+checks for that in every build now.
 
 ### Do not use the TV's own screen encoder
 

@@ -121,7 +121,7 @@ int main(void)
     def.pipeline = "";
     assert(replay_build_pipeline(&def, built, sizeof(built)) == 0);
     assert(strstr(built, "rvenc target-bitrate=1000000"));
-    assert(strstr(built, "format=i420"));
+    assert(strstr(built, "rawvideoparse format=nv12"));
     assert(strstr(built, "memory:DMABuf"));
     printf("default pipeline: %s\n", built);
 
@@ -155,12 +155,14 @@ int main(void)
     frame_info_t ui = { .pixel_format = PIXFMT_ARGB, .width = w, .height = h };
     ui.planes[0].buffer = argb; ui.planes[0].stride = w * 4;
 
-    // Offer at ~15 fps for 3 s: output must still be ~30 fps.
+    // Offer at ~15 fps for 3 s: output must still be ~30 fps. Pauses can take longer than asked.
+    const uint64_t offers_from = getticks_us();
     for (int i = 0; i < 45; i++) {
         memset(vbuf, i, (size_t)vw * vh);
         replay_offer(r, &video, &ui);
         usleep(66667);
     }
+    const double offered_s = (double)(getticks_us() - offers_from) / 1e6;
     replay_stop(r);
 
     char out[600];
@@ -170,7 +172,7 @@ int main(void)
     printf("wrote %ld bytes = %ld frames (%.1f s at 30 fps), remainder %ld\n",
         size, frames, frames / 30.0, size % (long)frame);
     assert(size % (long)frame == 0);
-    assert(frames >= 80 && frames <= 95);
+    assert(frames >= offered_s * 30 - 10 && frames <= offered_s * 30 + 5);
 
     // Encoder that exits immediately: offers must not block, and stop is clean. The
     // status says how it went, and its message is kept when the next one starts (2 s).

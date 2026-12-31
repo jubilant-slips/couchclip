@@ -24,7 +24,7 @@ MIT), and takes PicCap's place if you have lights. One capture feeds both:
 - **Ambient** (only with a Hyperion or HyperHDR server set): frames are scaled
   down to the configured size and sent on, as PicCap does.
 - **Replay:** a separate, lower-priority thread blends video and UI at 720p and
-  pipes I420 into a GStreamer child (`videoconvert ! rvscale ! rvenc ! splitmuxsink`), which
+  pipes NV12 into a GStreamer child (`videoconvert ! rvscale ! rvenc ! splitmuxsink`), which
   keeps rolling 2 s MPEG-TS segments in `/tmp/couchclip`. If replay falls behind
   it repeats or drops replay frames; the capture thread never waits for it.
 
@@ -133,7 +133,7 @@ Setting it up sets `"replay": true` and `"autostart": true`. Other keys, with de
 4000000, `replay-seconds` 60, `replay-segment-seconds` 2 (target; actual length follows the encoder GOP, and old segments are pruned by age), `replay-ui-interval`
 3 (refresh the UI layer every N frames), `replay-dir` `/tmp/couchclip`,
 `replay-encoder-opts` (extra `rvenc` properties), `replay-pipeline` (full
-`gst-launch` override).
+`gst-launch` override; it gets NV12 pictures on its standard input).
 
 The `rvenc` encoder on the B4 refuses anything above 1280x720 at 30 fps. Measured
 next to a running PicCap, with made-up frames (`tests/replay_bench.c`):
@@ -151,7 +151,8 @@ That was before the blending used NEON (`unicapture/blend.c`), which
 With real video, sound and the lights on, 720p30 ran at 30 fps and kept the TV
 about 60% busy. Reading frames out of graphics memory is the expensive part: a
 720p UI grab takes 7 ms plus 13 ms to copy, so it is done every third frame and
-the copy is spread over those three frames. Video costs under 1 ms per frame.
+the copy is spread over those three frames. A UI that did not change is not
+copied. Video costs under 1 ms per frame.
 
 The TV's driver delivers every Nth frame and works N out only when capture
 starts. Started on a 60 fps video, it then captured a 30 fps one at 15 fps, for

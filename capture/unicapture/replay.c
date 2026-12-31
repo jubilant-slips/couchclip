@@ -68,7 +68,6 @@ struct _replay_state {
     uint8_t* ui_nv12;
     uint8_t* ui_alpha;
     uint8_t* out;
-    uint8_t* out_i420;
 
     bool running;
     pthread_t thread;
@@ -200,8 +199,11 @@ int replay_build_pipeline(const replay_config_t* c, char* out, size_t out_size)
     int frame_size = c->width * c->height * 3 / 2;
 
     // Verified on a B4 (webOS 10.3.2): rvscale must output DMABuf for rvenc,
-    // and NV12 piped straight into rvscale encodes as noise, so the replay
-    // thread writes I420 and videoconvert produces NV12. rvenc ignores
+    // and takes only DMA memory, which it offers to the element before it. From
+    // rawvideoparse it gets ordinary memory and encodes noise. So videoconvert is
+    // here to copy, and the other transfer function (7 instead of 5) is only there
+    // because it passes pictures on uncopied when nothing differs. It does not
+    // convert for that, and rvenc writes no colour information. rvenc ignores
     // keyframe requests (GOP is 20 frames), so segment length varies and the
     // replay thread prunes old segments by age instead of max-files.
     // Sound arrives on fd 3: as AAC, or as raw PCM to encode to AC-3, because the
@@ -222,9 +224,9 @@ int replay_build_pipeline(const replay_config_t* c, char* out, size_t out_size)
     int n = snprintf(out, out_size,
         "exec gst-launch-1.0 -q"
         " fdsrc fd=0 blocksize=%d"
-        " ! rawvideoparse format=i420 width=%d height=%d framerate=%d/1"
+        " ! rawvideoparse format=nv12 width=%d height=%d framerate=%d/1"
         " ! queue max-size-buffers=3"
-        " ! videoconvert ! video/x-raw,format=NV12"
+        " ! videoconvert ! video/x-raw,format=NV12,colorimetry=2:3:7:1"
         " ! rvscale ! 'video/x-raw(memory:DMABuf),format=NV12,width=%d,height=%d'"
         " ! queue max-size-buffers=3"
         " ! rvenc target-bitrate=%d %s"
@@ -467,7 +469,7 @@ static void* replay_run(void* data)
     bool have_video = false;
     bool have_ui = false;
     bool ui_dirty = false;
-    bool have_out = false;
+    const uint8_t* picture = NULL; // what the encoder gets: one of our buffers
     enum ui_coverage coverage = UI_MIXED;
 
     // Frame n of an encoder run belongs to real time clock_start + n / fps.
@@ -524,7 +526,7 @@ static void* replay_run(void* data)
             have_ui = true;
         }
         if (changed) {
-            const uint8_t* picture = this->work_video;
+            picture = this->work_video;
             if (have_ui && (coverage == UI_OPAQUE || !have_video)) {
                 picture = this->ui_nv12;
             } else if (have_ui && coverage == UI_MIXED) {
@@ -533,19 +535,13 @@ static void* replay_run(void* data)
                     this->ui_alpha, w * 2, this->out + this->y_size, w, w, h / 2);
                 picture = this->out;
             }
-            NV12ToI420(picture, w, picture + this->y_size, w,
-                this->out_i420, w,
-                this->out_i420 + this->y_size, w / 2,
-                this->out_i420 + this->y_size + this->y_size / 4, w / 2,
-                w, h);
-            have_out = true;
             stat_composed++;
             stat_compose_us += getticks_us() - t0;
         }
 
         // Emit at a constant frame rate, repeating the last picture when the
         // capture side is slower, so clip timing matches real time.
-        if (have_out && this->encoder_fd >= 0) {
+        if (picture != NULL && this->encoder_fd >= 0) {
             now = getticks_us();
             if (clock_start == 0) {
                 clock_start = now;
@@ -566,7 +562,7 @@ static void* replay_run(void* data)
             }
             int n = 0;
             while (written < due && n < REPLAY_MAX_CATCHUP_FRAMES) {
-                if (write_picture(this, this->out_i420, this->nv12_size) != 0) {
+                if (write_picture(this, picture, this->nv12_size) != 0) {
                     if (errno == ECANCELED) {
                         break; // closed below, when the loop ends
                     }
@@ -678,9 +674,8 @@ replay_state_t* replay_start(const replay_config_t* cfg)
     this->ui_nv12 = xmalloc(this->nv12_size);
     this->ui_alpha = xmalloc(this->y_size);
     this->out = xmalloc(this->nv12_size);
-    this->out_i420 = xmalloc(this->nv12_size);
     if (!this->fill_video || !this->fill_ui || !this->box_video || !this->work_video || !this->box_ui || !this->work_ui
-        || !this->ui_nv12 || !this->ui_alpha || !this->out || !this->out_i420) {
+        || !this->ui_nv12 || !this->ui_alpha || !this->out) {
         replay_stop(this);
         return NULL;
     }
@@ -758,6 +753,5 @@ void replay_stop(replay_state_t* this)
     free(this->ui_nv12);
     free(this->ui_alpha);
     free(this->out);
-    free(this->out_i420);
     free(this);
 }
