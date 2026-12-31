@@ -263,7 +263,16 @@ and a UI that stood still:
 
 On the Home screen, without video, it took 41%. Lights and clips stayed at 30 fps. 40 s of the recording had
 1,200 evenly spaced pictures with the right colours and UI, and sound; the change from Chromium to Home
-was clean. Not tried: HDMI, standby, a UI that keeps moving, and hours of use.
+was clean. Not tried: a UI that keeps moving, and hours of use.
+
+- **HDMI:** a PS5 at 2560x1440, 60 Hz, HDR10 took 47%. A minute of the recording had 1,800 evenly spaced
+  pictures, and sound. Capture restarted at the switch to HDMI and was back in about 2 s.
+- **Standby:** after about a minute suspended, recording, UI capture and lights came back within 5 s of waking,
+  in the same process. Video and sound followed once something played.
+- While Chromium started a video after that, up to 15 s of the recording had repeated pictures. Not
+  compared with the version before.
+- **HDR clips are dark and flat.** The recorder has no HDR conversion, and had none before. HyperHDR corrects
+  the colours for the lights only.
 
 - **NV12 without conversion.** `rvscale` scales in hardware and takes only DMA memory: its library has
   the message `non-dma in src buf`. `rawvideoparse` hands on ordinary memory, which is why NV12 encoded
