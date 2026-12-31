@@ -271,8 +271,8 @@ was clean. Not tried: a UI that keeps moving, and hours of use.
   in the same process. Video and sound followed once something played.
 - While Chromium started a video after that, up to 15 s of the recording had repeated pictures. Not
   compared with the version before.
-- **HDR clips are dark and flat.** The recorder has no HDR conversion, and had none before. HyperHDR corrects
-  the colours for the lights only.
+- **HDR clips were dark and flat.** The recorder had no HDR conversion. HyperHDR corrects the colours for the
+  lights only. See [HDR](#update-2026-12-31-hdr).
 
 - **NV12 without conversion.** `rvscale` scales in hardware and takes only DMA memory: its library has
   the message `non-dma in src buf`. `rawvideoparse` hands on ordinary memory, which is why NV12 encoded
@@ -304,3 +304,38 @@ checks for that in every build now.
 [webos-jetkvm](https://github.com/sundermann/webos-jetkvm) uses it on some Realtek TVs. Tried once here,
 with the recorder stopped and a video playing: `Open`, `Connect`, `SetParam` and
 `RegisterEncoderCallback` returned 0, and `HAL_VENC_Start` froze the whole TV until it was restarted.
+
+## Update 2026-12-31: HDR
+
+On the OLED65B4AUA, webOS 10.3.2, with a made-up test video of known colours in the TV's browser, once as
+HDR10 (HEVC, BT.2020, PQ, 1,000 nits) and once as SDR. Compared with what the recorder made of it:
+
+| Sent, nits | 6 | 22 | 72 | 124 | 210 | 353 | 588 | 973 | 1,608 and more |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Y in PQ, as sent | 72 | 96 | 120 | 132 | 144 | 156 | 168 | 180 | 192 to 235 |
+| Y as captured | 35 | 55 | 88 | 111 | 137 | 165 | 195 | 220 | 226 |
+
+- **Captured pictures are what the panel shows, not what the source sent** (`DISPLAY_OUTPUT` in
+  `libvtcapture.cpp`). In HDR the TV has already taken PQ out and mapped the brightness: they fit gamma 2.2
+  with full scale at about 1,000 nits, and a BT.709 matrix. The same colour gave the same result on every
+  page of the test, but all pages were about equally bright.
+- So ordinary white in HDR, about 200 nits, is captured at 55%, where an SDR screen expects nearly 100%. That is
+  what looks dark and flat.
+- **Labelling clips as HDR is wrong here.** A player would take PQ out a second time. It would also treat the
+  menus, and any SDR part of the clip, as HDR.
+- **Converting when saving** would mean encoding a minute again on the TV, and leave Watch live dark.
+- **Converting while recording** (`unicapture/hdr.c`) takes two tables of 33 and 32 bytes, 16 pixels at a time
+  with NEON. On an ARM computer the recorder went from 2.9% to 3.9% of a core with video only, and from 4.8% to
+  5.4% with UI over part of it (`tests/replay_bench.c`, `HDR=1`). The mean error against the
+  colours as sent, brought to BT.709 with the same curve, went from 0.13 to 0.03 (of 1), over the 203 colours that
+  SDR can show.
+- On the TV, 25 s each: 49% of a core for the recorder and `gst-launch` with Chromium in SDR, 56% with a PS5 in
+  HDR10. The thread that corrects and blends went from 5% to 10%. Recording stayed at 30 fps,
+  and a clip of the PS5 looked right to the owner on a phone.
+- SDR is captured with the TV's picture settings in it too: in Filmmaker mode, white came out at Y 206 instead of
+  235, and yellowish. Clips are not corrected for that.
+- `dynamicRange` in the picture settings became `hdr` 0.24 s after `videooutput` said `HDR10`, and `sdr` 0.3 s
+  before it said `none`. For the PS5 it became `hdrALLM` 4.6 s after `HDR10`, so a clip of that moment could start
+  uncorrected.
+- Not tried: HLG, Dolby Vision, other picture modes, and the TV's dynamic tone mapping
+  on scenes of very different brightness.

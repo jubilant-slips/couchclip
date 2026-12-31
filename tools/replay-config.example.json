@@ -10,6 +10,7 @@
   "replay-dir": "/tmp/couchclip",
   "replay-encoder-opts": "",
   "replay-pipeline": "",
+  "replay-hdr": true,
   "replay-audio": true,
   "replay-audio-device": "auto",
   "replay-audio-codec": "aac",

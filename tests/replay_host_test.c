@@ -2,6 +2,7 @@
 // and checks the encoder pipe receives a constant 30 fps stream of whole
 // frames, and that an encoder that dies or gets stuck is restarted without
 // blocking offers, and never holds up the stop.
+#include "hdr.h"
 #include "replay.h"
 #include "utils.h"
 #include <assert.h>
@@ -99,6 +100,61 @@ static void test_pictures(const char* dir)
     assert(strcmp(env, "0 67108864 1\n") == 0);
 }
 
+// Only the video is made SDR, and only while the TV shows HDR: a UI over it is SDR already.
+static void test_hdr(const char* dir)
+{
+    enum { W = 320, H = 180, Y_SIZE = W * H, FRAME = Y_SIZE * 3 / 2 };
+    char path[300], pipeline[320];
+    snprintf(path, sizeof(path), "%s/hdr", dir);
+    snprintf(pipeline, sizeof(pipeline), "exec cat > %s", path);
+    replay_config_t cfg = { .width = W, .height = H, .fps = 30, .bitrate = 1000000, .seconds = 10,
+        .segment_seconds = 2, .dir = dir, .encoder_opts = "", .pipeline = pipeline };
+    replay_state_t* r = replay_start(&cfg);
+    assert(r);
+
+    // The upper half is a white UI, the lower half grey video.
+    static uint8_t nv12[FRAME], argb[Y_SIZE * 4];
+    memset(nv12, 137, Y_SIZE);
+    memset(nv12 + Y_SIZE, 100, Y_SIZE / 2);
+    memset(argb, 255, sizeof(argb) / 2);
+    frame_info_t video = { .pixel_format = PIXFMT_YUV420_SEMI_PLANAR, .width = W, .height = H };
+    frame_info_t ui = { .pixel_format = PIXFMT_ARGB, .width = W, .height = H };
+    video.planes[0].buffer = nv12;
+    video.planes[1].buffer = nv12 + Y_SIZE;
+    video.planes[0].stride = video.planes[1].stride = W;
+    ui.planes[0].buffer = argb;
+    ui.planes[0].stride = W * 4;
+    // SDR, HDR, and SDR again.
+    for (int i = 0; i < 90; i++) {
+        replay_set_hdr(r, i >= 30 && i < 60);
+        replay_offer(r, &video, i == 0 ? &ui : NULL);
+        usleep(33333);
+    }
+    replay_stop(r);
+
+    uint8_t colour[2], in_y[2 * 2], in_uv[2] = { 100, 100 }, out_y[2 * 2];
+    memset(in_y, 137, sizeof(in_y));
+    hdr_to_sdr(in_y, 2, in_uv, 2, out_y, 2, colour, 2, 2, 2);
+    const int bright = out_y[0];
+    assert(bright > 160 && colour[0] < 100);
+
+    static uint8_t p[FRAME];
+    FILE* f = fopen(path, "rb");
+    assert(f);
+    int changes = 0, frames[2] = { 0, 0 }, last = 0;
+    while (fread(p, 1, FRAME, f) == FRAME) {
+        const int hdr = p[Y_SIZE - 1] != 137;
+        assert(p[Y_SIZE - 1] == (hdr ? bright : 137) && p[FRAME - 1] == (hdr ? colour[0] : 100));
+        assert(p[0] >= 234 && abs(p[Y_SIZE] - 128) <= 1);
+        changes += hdr != last;
+        last = hdr;
+        frames[hdr]++;
+    }
+    fclose(f);
+    printf("hdr: %d SDR and %d HDR pictures\n", frames[0], frames[1]);
+    assert(changes == 2 && frames[1] >= 20 && frames[0] >= 40);
+}
+
 int main(void)
 {
     const int w = 320, h = 180;
@@ -140,6 +196,7 @@ int main(void)
     }
 
     test_pictures(dir);
+    test_hdr(dir);
 
     replay_state_t* r = replay_start(&cfg);
     assert(r);

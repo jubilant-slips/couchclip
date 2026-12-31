@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "replay.h"
 #include "blend.h"
+#include "hdr.h"
 #include "log.h"
 #include "replay_aac.h"
 #include "replay_audio.h"
@@ -70,6 +71,7 @@ struct _replay_state {
     uint8_t* out;
 
     bool running;
+    bool hdr; // set by replay_set_hdr()
     pthread_t thread;
 
     replay_audio_t* audio; // NULL without sound
@@ -181,6 +183,13 @@ void replay_offer(replay_state_t* this, const frame_info_t* video, const frame_i
     this->box_seq++;
     pthread_cond_signal(&this->cond);
     pthread_mutex_unlock(&this->lock);
+}
+
+void replay_set_hdr(replay_state_t* this, bool hdr)
+{
+    if (this != NULL && __atomic_exchange_n(&this->hdr, hdr, __ATOMIC_RELAXED) != hdr) {
+        INFO("replay: the video is %s", hdr ? "HDR, converting it" : "SDR");
+    }
 }
 
 static bool has_audio(const replay_config_t* c)
@@ -526,12 +535,20 @@ static void* replay_run(void* data)
             have_ui = true;
         }
         if (changed) {
-            picture = this->work_video;
             if (have_ui && (coverage == UI_OPAQUE || !have_video)) {
                 picture = this->ui_nv12;
-            } else if (have_ui && coverage == UI_MIXED) {
-                blend_plane(this->ui_nv12, w, this->work_video, w, this->ui_alpha, w, this->out, w, w, h);
-                blend_plane(this->ui_nv12 + this->y_size, w, this->work_video + this->y_size, w,
+            } else {
+                picture = this->work_video;
+                if (__atomic_load_n(&this->hdr, __ATOMIC_RELAXED)) {
+                    // Before the UI goes over it, which is SDR. Not in place: the capture
+                    // thread may still be scaling this picture down for the lights.
+                    hdr_to_sdr(picture, w, picture + this->y_size, w, this->out, w, this->out + this->y_size, w, w, h);
+                    picture = this->out;
+                }
+            }
+            if (picture != this->ui_nv12 && have_ui && coverage == UI_MIXED) {
+                blend_plane(this->ui_nv12, w, picture, w, this->ui_alpha, w, this->out, w, w, h);
+                blend_plane(this->ui_nv12 + this->y_size, w, picture + this->y_size, w,
                     this->ui_alpha, w * 2, this->out + this->y_size, w, w, h / 2);
                 picture = this->out;
             }

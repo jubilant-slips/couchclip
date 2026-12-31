@@ -5,10 +5,11 @@
 set -eu
 T=$(mktemp -d)
 CC="gcc -std=gnu11 -O2 -Wall -Wextra -Icapture/src -Icapture/unicapture"
-SRC="capture/unicapture/replay.c capture/unicapture/blend.c capture/unicapture/replay_audio.c capture/unicapture/replay_aac.c capture/unicapture/sound_device.c capture/src/utils.c tests/host_log.c"
+SRC="capture/unicapture/replay.c capture/unicapture/blend.c capture/unicapture/hdr.c capture/unicapture/replay_audio.c capture/unicapture/replay_aac.c capture/unicapture/sound_device.c capture/src/utils.c tests/host_log.c"
 $CC -o "$T/host" tests/replay_host_test.c $SRC -lyuv -lpthread -lm -ldl
 $CC -DPCM_LIST='getenv("FAKE_PCM")' -DQUIET_US=6000000 -o "$T/av" tests/replay_av_test.c $SRC -lyuv -lpthread -lm -ldl
 $CC -o "$T/blend" tests/blend_test.c capture/unicapture/blend.c -lyuv
+$CC -o "$T/hdr" tests/hdr_test.c -lm
 $CC -o "$T/sound" tests/sound_device_test.c capture/unicapture/sound_device.c
 $CC -o "$T/timer" tests/frame_timer_test.c
 $CC -o "$T/rate" tests/rate_check_test.c capture/unicapture/rate_check.c
@@ -29,6 +30,7 @@ fi
 "$T/sound"
 "$T/log"
 "$T/blend"
+"$T/hdr"
 export PATH="$PWD/tests/fakebin:$PATH" PYTHONDONTWRITEBYTECODE=1
 gst-inspect-1.0 > /dev/null 2>&1 # build the plugin cache once, not in every test
 

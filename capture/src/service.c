@@ -224,6 +224,7 @@ int service_start(service_t* service)
         if ((service->replay = replay_start(&rc)) == NULL) {
             WARN("Replay buffer failed to start; continuing without it");
         }
+        replay_set_hdr(service->replay, service->hdr && s->replay_hdr);
     }
     service->unicapture.replay = service->replay;
     service->unicapture.ui_interval = service->settings->replay_ui_interval;
@@ -569,10 +570,6 @@ static bool picture_callback(LSHandle* sh __attribute__((unused)), LSMessage* ms
     jvalue_ref parsed;
     service_t* service = (service_t*)data;
 
-    if (service->settings->no_hdr || !has_lights(service->settings)) {
-        return false;
-    }
-
     // INFO("getSystemSettings/picture status callback message: %s", LSMessageGetPayload(msg));
 
     jschema_info_init(&schema, jschema_all(), NULL, NULL);
@@ -599,6 +596,17 @@ static bool picture_callback(LSHandle* sh __attribute__((unused)), LSMessage* ms
     raw_buffer dynamic_range_buf = jstring_get(dynamic_range_ref);
     const char* dynamic_range_str = dynamic_range_buf.m_str;
     INFO("picture_callback: dynamicRange: %s", dynamic_range_str);
+
+    // Not the hdrType of the video: the TV can show an HDR video in SDR, and this says how it
+    // shows it. Names seen: sdr, hdr, hdrALLM.
+    service->hdr = strncmp(dynamic_range_str, "sdr", 3) != 0;
+    replay_set_hdr(service->replay, service->hdr && service->settings->replay_hdr);
+
+    if (service->settings->no_hdr || !has_lights(service->settings)) {
+        jstring_free_buffer(dynamic_range_buf);
+        j_release(&parsed);
+        return false;
+    }
 
     DynamicRange range = get_dynamic_range(dynamic_range_str);
     int ret = set_hdr_state(service->settings->unix_socket ? "127.0.0.1" : service->settings->address, RPC_PORT, range);
